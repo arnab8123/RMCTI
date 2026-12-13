@@ -2,7 +2,7 @@
 
 ## Static landing page with the live API
 
-The root Render blueprint defines a new free Static Site named `rmcti-site` publishing the existing `frontend/` directory, and retains the existing free Flask Web Service named `rmcti`. The static site serves the existing landing page and portal files from one source. Rewrite rules forward `/api/*` and `/health` to `https://rmcti.onrender.com`, preserving same-origin browser URLs and the existing authentication cookie behavior. Attach `rmcti.in` and `www.rmcti.in` to the Static Site in Render and update DNS as Render instructs; remove those domains from the Flask service after the static site is verified. The existing Flask service remains on its current free plan with its database, secret, and storage environment variables. It may sleep and need time to wake; the static landing page remains available while the API starts. The page requests live stats on load and retries every five seconds for up to about 90 seconds while the API starts. Enquiry submissions retry on network failures and gateway errors during startup.
+The free Render Static Site `rmcti-site` serves `rmcti.in` and `www.rmcti.in` from the `frontend/` directory. It rewrites `/api/*` and `/health` to `https://rmcti-api-hmia.onrender.com` so browsers continue using same-origin URLs and session cookies. The free Flask service `rmcti-api` runs in Oregon near Railway MySQL in San Francisco. The static pages remain available while the Flask service wakes. The landing page retries its stats request every five seconds for about 90 seconds. Enquiry submissions retry on network failures and gateway errors during startup.
 
 The static service uses `frontend/index.html` directly; there is only one landing page source.
 
@@ -26,6 +26,6 @@ The updated app does not create public object URLs. Disable public bucket/domain
 
 ## Deploy
 
-Commit and push the updated project to the repository connected to the existing Render service, or trigger a deploy from the Render dashboard after syncing the files. The build installs the updated dependencies and runs `scripts/migrate.py`; the migration creates the AI confirmation nonce table and paging indexes and converts existing R2 photo references to authenticated app paths.
+Commit and push to `main`, then trigger **Deploy latest commit** for both `rmcti-site` and `rmcti-api` in Render. These services use a public Git repository URL, which requires manual deploys. The Flask build installs the dependencies and runs `scripts/migrate.py`.
 
 After deployment, confirm the Render build completes, `GET /health` returns success, and an admin can sign in, view profile photos and the paged file inventory, and open the full Gemini or built-in institute report with CSV/Excel exports.

@@ -2,25 +2,23 @@ services:
   - type: web
     name: rmcti-site
     runtime: static
-    region: singapore
-    plan: free
-    buildCommand: ""
+    buildCommand: "true"
     staticPublishPath: frontend
     routes:
       - type: rewrite
         source: /api/*
-        destination: https://rmcti.onrender.com/api/*
+        destination: https://rmcti-api-hmia.onrender.com/api/*
       - type: rewrite
         source: /health
-        destination: https://rmcti.onrender.com/health
+        destination: https://rmcti-api-hmia.onrender.com/health
     autoDeployTrigger: commit
   - type: web
-    name: rmcti
+    name: rmcti-api
     runtime: python
-    region: singapore
+    region: oregon
     plan: free
     buildCommand: pip install -r requirements.txt && python scripts/migrate.py
-    startCommand: gunicorn --workers 1 --threads 4 --timeout 60 --keep-alive 5 backend.app:app
+    startCommand: gunicorn --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 60 --keep-alive 5 backend.app:app
     healthCheckPath: /health
     autoDeployTrigger: commit
     envVars:
