@@ -1,5 +1,5 @@
 import os
-from flask import Flask, jsonify, send_file
+from flask import Flask, jsonify, request, send_file
 from flask_cors import CORS
 from flask_jwt_extended import JWTManager, get_jwt
 from sqlalchemy.exc import SQLAlchemyError
@@ -37,6 +37,9 @@ def create_app():
 
     @jwt.token_in_blocklist_loader
     def is_token_revoked(jwt_header, jwt_payload):
+        if request.endpoint == "api.admin_dashboard":
+            from .auth import dashboard_token_revoked
+            return dashboard_token_revoked(jwt_payload)
         from .models import TokenBlocklist
         return TokenBlocklist.query.filter_by(jti=jwt_payload["jti"]).first() is not None
 

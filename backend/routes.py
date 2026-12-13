@@ -1,10 +1,12 @@
-from flask import Blueprint,request,current_app
-from flask_jwt_extended import create_access_token,jwt_required,get_jwt,set_access_cookies,unset_jwt_cookies
+from flask import Blueprint,request,current_app,g
+from flask_jwt_extended import create_access_token,jwt_required,get_jwt,get_jwt_identity,set_access_cookies,unset_jwt_cookies
 from sqlalchemy import and_, case, or_, func, select, true
 from sqlalchemy.orm import joinedload, load_only
 from sqlalchemy.exc import IntegrityError
 from datetime import date,datetime,timedelta,time,timezone
 from decimal import Decimal
+from collections import defaultdict
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 import os,uuid,json,csv,time as time_module
 from werkzeug.utils import secure_filename
@@ -13,6 +15,7 @@ import warnings
 import io
 from flask import Response,send_file,send_from_directory
 from .database import db
+from .dashboard_reads import read_admin_dashboard
 from .extensions import limiter
 from .models import *
 from .auth import roles,current_user
@@ -117,7 +120,10 @@ def _classwork_attachment_mime(filename):
 def user_profile(u, profile=None):
     x={"id":u.id,"username":u.username,"role":u.role}
     if u.role=="admin":
-        a=Admin.query.filter_by(user_id=u.id).first(); x["name"]=a.name if a else u.username
+        if "dashboard_admin_name" in g:
+            x["name"] = g.dashboard_admin_name if g.dashboard_admin_name is not None else u.username
+        else:
+            a=Admin.query.filter_by(user_id=u.id).first(); x["name"]=a.name if a else u.username
     elif u.role=="teacher":
         t=profile if profile is not None else Teacher.query.filter_by(user_id=u.id).first()
         x.update({"name":t.name,"teacher_id":t.teacher_id} if t else {})
@@ -552,25 +558,30 @@ def _effective_class_schedule_bulk(classes, start_date, days=7, *, staff=None):
                          ScheduleException.target_date >= start_date,
                          ScheduleException.target_date < end_date)))
         .order_by(ScheduleException.id).all())
-    by_class = {cid: [] for cid in class_ids}
-    # Prefer overrides recorded for the requested weeks to incoming reschedules.
-    for ex in sorted(overrides, key=lambda item: item.week_start not in week_starts):
-        by_class[ex.class_id].append(ex)
-
     if staff is None:
         staff = (db.session.query(TeacherClass, Teacher)
             .outerjoin(Teacher, Teacher.id == TeacherClass.teacher_id)
             .filter(TeacherClass.class_id.in_(class_ids), TeacherClass.status == "active")
             .all())
-    alloc_by_class = {cid: [] for cid in class_ids}
-    teachers = {}
-    for tc, teacher in staff:
-        alloc_by_class[tc.class_id].append(tc)
-        if teacher is not None:
-            teachers[teacher.id] = teacher
+    teachers = {teacher.id: teacher for _, teacher in staff if teacher is not None}
     extra_teacher_ids = {ex.teacher_id for ex in overrides if ex.teacher_id} - teachers.keys()
     if extra_teacher_ids:
         teachers.update({t.id: t for t in Teacher.query.filter(Teacher.id.in_(extra_teacher_ids))})
+    return _resolve_class_schedules(classes, start_date, days, week_starts, overrides,
+                                    [allocation for allocation, _ in staff], teachers)
+
+
+def _resolve_class_schedules(classes, start_date, days, week_starts, overrides, allocations, teachers):
+    class_ids = [course.id for course in classes]
+    end_date = start_date + timedelta(days=days)
+    by_class = {cid: [] for cid in class_ids}
+    # Prefer overrides recorded for the requested weeks to incoming reschedules.
+    for ex in sorted(overrides, key=lambda item: item.week_start not in week_starts):
+        by_class[ex.class_id].append(ex)
+
+    alloc_by_class = {cid: [] for cid in class_ids}
+    for allocation in allocations:
+        alloc_by_class[allocation.class_id].append(allocation)
 
     result = {}
     for c in classes:
@@ -1028,19 +1039,48 @@ def admin_assistant_status():
     from .assistant import assistant_status
     return ok(assistant_status())
 
-def _admin_dashboard_fees():
-    # Fee totals are based on the same balance engine used by the fee collection
-    # screens, so partial payments and the 15th-of-month fine stay consistent.
-    active_students = (db.session.query(Student.id, Student.name, Student.student_id)
-        .filter_by(status="active").order_by(Student.name.asc()).all())
-    balances_by_student = _fee_month_balances_bulk([x.id for x in active_students])
+def _dashboard_datetime(value):
+    return datetime.fromisoformat(value) if value else None
+
+
+def _dashboard_date(value):
+    return date.fromisoformat(value) if value else None
+
+
+def _dashboard_time(value):
+    return time.fromisoformat(value) if value else None
+
+
+def _admin_dashboard_fees(records, today):
+    # Reuse the same balance rules as the fee collection and student views.
+    students = records["student"]
+    enrollments = _group_fee_enrollments(
+        (student_id, class_id, _dashboard_datetime(assigned), status, _dashboard_datetime(completed),
+         json.loads(archived) if archived else None, _dashboard_date(admission))
+        for student_id, class_id, assigned, status, completed, archived, admission in records["enrollment"]
+    )
+    fee_by_class = defaultdict(list)
+    for class_id, amount, effective_from, effective_to in records["price"]:
+        fee_by_class[class_id].append(SimpleNamespace(
+            monthly_fee=Decimal(amount), effective_from=date.fromisoformat(effective_from),
+            effective_to=_dashboard_date(effective_to),
+        ))
+    payments = (
+        SimpleNamespace(student_id=student_id, fee_month=date.fromisoformat(month),
+                        payment_date=_dashboard_datetime(paid_at), amount=Decimal(amount),
+                        discount_amount=Decimal(discount or "0"))
+        for student_id, month, paid_at, amount, discount in records["payment"]
+    )
+    balances_by_student = _calculate_fee_month_balances(
+        [student_id for student_id, _, _ in students], enrollments, fee_by_class, payments, today,
+    )
     due_count = 0
     pending_amount = Decimal("0.00")
     partial_amount = Decimal("0.00")
     fine_amount = Decimal("0.00")
     pending_students = []
-    for student in active_students:
-        open_rows = [row for row in balances_by_student.get(student.id, ()) if row["balance"] > 0]
+    for student_id, name, student_code in students:
+        open_rows = [row for row in balances_by_student.get(student_id, ()) if row["balance"] > 0]
         if not open_rows:
             continue
         outstanding = sum(row["balance"] for row in open_rows)
@@ -1051,8 +1091,8 @@ def _admin_dashboard_fees():
         fine_amount += sum(max(Decimal("0.00"), row["due"] - row["base"]) for row in open_rows)
         if len(pending_students) < 8:
             pending_students.append({
-                "student_id": student.student_id,
-                "name": student.name,
+                "student_id": student_code,
+                "name": name,
                 "amount": float(outstanding),
                 "status": "PARTIAL" if partial else "DUE",
             })
@@ -1071,50 +1111,51 @@ def _admin_dashboard_fees():
 def admin_dashboard():
     """Return the full dashboard or a section that the dashboard can load independently."""
     section = request.args.get("section")
-    if section == "fees":
-        return _dashboard_response(_admin_dashboard_fees())
-
-    today = today_ist()
+    if section not in (None, "overview", "fees"):
+        return err("Invalid dashboard section")
+    identity = get_jwt_identity()
+    try:
+        identity = int(identity)
+    except (TypeError, ValueError):
+        identity = -1
+    auth_payload = g.dashboard_auth_payload
     now = datetime.now(ZoneInfo("Asia/Kolkata"))
-    month = today.replace(day=1)
+    today = now.date()
+    week_start = _week_start(today)
+    records = read_admin_dashboard(today, week_start, section, _admin_notification_totals(), identity,
+                                   auth_payload["jti"])
+    auth = records.get("auth", [])
+    if not auth or auth[0][5]:
+        return err("Authentication required", 401)
+    user_id, username, role, is_active, admin_name, _ = auth[0]
+    if not is_active or role != "admin":
+        return err("Unauthorized", 403)
+    g.dashboard_user = SimpleNamespace(id=user_id, username=username, role=role, is_active=is_active)
+    g.dashboard_admin_name = admin_name
+    if section == "fees":
+        return _dashboard_response(_admin_dashboard_fees(records, today))
 
-    fee_totals = select(
-        func.coalesce(func.sum(FeePayment.amount), 0).label("collection"),
-        func.coalesce(func.sum(FeePayment.discount_amount), 0).label("discount"),
-    ).where(FeePayment.fee_month == month).subquery()
-    notification_totals = _admin_notification_totals()
-    active_teachers = select(func.count()).select_from(Teacher).where(Teacher.status == "active")
-    active_students = select(func.count()).select_from(Student).where(Student.status == "active")
-    totals = db.session.execute(
-        select(fee_totals, notification_totals, active_teachers.scalar_subquery().label("active_teachers"),
-               active_students.scalar_subquery().label("total_students"))
-        .select_from(fee_totals.join(notification_totals, true()))
-    ).one()
-
-    # Build the actual schedule for today from the existing effective-schedule
-    # engine, preserving reschedules/extras/weekly-only changes.
-    schedule_rows = (db.session.query(Class, Subject.name, TeacherClass, Teacher)
-        .select_from(Class)
-        .outerjoin(Subject, Subject.id == Class.subject_id)
-        .outerjoin(TeacherClass, and_(TeacherClass.class_id == Class.id, TeacherClass.status == "active"))
-        .outerjoin(Teacher, Teacher.id == TeacherClass.teacher_id)
-        .filter(Class.status == "active")
-        .order_by(Class.class_name, Class.id, TeacherClass.id).all())
-    class_by_id = {}
-    subject_names = {}
-    staff = []
-    staffed_classes = set()
-    for course, subject_name, allocation, teacher in schedule_rows:
-        class_by_id[course.id] = course
-        subject_names[course.id] = subject_name or ""
-        if allocation is not None:
-            staff.append((allocation, teacher))
-            if teacher is not None and teacher.status == "active":
-                staffed_classes.add(course.id)
-    total_classes = len(staffed_classes)
+    total_students, total_teachers, collection, discount, latest_complaint, complaints, latest_enquiry, enquiries = records["totals"][0]
+    teachers = {teacher_id: SimpleNamespace(id=teacher_id, teacher_id=code, name=name, status=status)
+                for teacher_id, code, name, status in records["teacher"]}
+    class_by_id = {class_id: SimpleNamespace(id=class_id, class_name=name, batch=batch, room=room, subject=subject or "")
+                   for class_id, name, batch, room, subject in records["class"]}
+    allocations = [
+        SimpleNamespace(id=allocation_id, class_id=class_id, teacher_id=teacher_id,
+                        day_of_week=weekday, start_time=_dashboard_time(start), end_time=_dashboard_time(end))
+        for allocation_id, class_id, teacher_id, weekday, start, end in records["allocation"]
+    ]
+    total_classes = len({allocation.class_id for allocation in allocations
+                         if allocation.teacher_id in teachers and teachers[allocation.teacher_id].status == "active"})
+    overrides = [
+        SimpleNamespace(id=override_id, class_id=class_id, allocation_id=allocation_id, teacher_id=teacher_id,
+                        kind=kind, week_start=date.fromisoformat(week), schedule_date=_dashboard_date(scheduled),
+                        target_date=_dashboard_date(target), start_time=_dashboard_time(start), end_time=_dashboard_time(end))
+        for override_id, class_id, allocation_id, teacher_id, kind, week, scheduled, target, start, end in records["override"]
+    ]
     today_rows = []
     seen_today = set()
-    schedules_by_class = _effective_class_schedule_bulk(class_by_id.values(), today, 1, staff=staff)
+    schedules_by_class = _resolve_class_schedules(class_by_id.values(), today, 1, {week_start}, overrides, allocations, teachers)
     for c in class_by_id.values():
         for row in schedules_by_class.get(c.id, []):
             start = row.get("start_time") or ""
@@ -1138,7 +1179,7 @@ def admin_dashboard():
                 "class_id": c.id,
                 "class_name": c.class_name,
                 "batch": c.batch,
-                "subject": subject_names[c.id],
+                "subject": c.subject,
                 "room": c.room,
                 "teacher_id": row.get("teacher_id"),
                 "teacher_name": row.get("teacher_name") or "Unassigned",
@@ -1150,25 +1191,18 @@ def admin_dashboard():
 
     # Deleted occurrences are intentionally added back as CANCELLED cards so the
     # dashboard can explain what changed today instead of simply hiding it.
-    deleted_today = (db.session.query(ScheduleException.class_id, TeacherClass, Teacher)
-        .select_from(ScheduleException)
-        .outerjoin(TeacherClass, TeacherClass.id == ScheduleException.allocation_id)
-        .outerjoin(Teacher, Teacher.id == func.coalesce(ScheduleException.teacher_id, TeacherClass.teacher_id))
-        .filter(ScheduleException.kind == "delete", ScheduleException.schedule_date == today,
-                ScheduleException.class_id.in_(class_by_id))
-        .order_by(ScheduleException.id).all()) if class_by_id else []
-    for class_id, tc, teacher in deleted_today:
+    for class_id, allocated_teacher_id, teacher_id, teacher_name, start, end in records["cancellation"]:
         c = class_by_id[class_id]
         today_rows.append({
             "class_id": c.id,
             "class_name": c.class_name,
             "batch": c.batch,
-            "subject": subject_names[class_id],
+            "subject": c.subject,
             "room": c.room,
-            "teacher_id": teacher.id if teacher else (tc.teacher_id if tc else None),
-            "teacher_name": teacher.name if teacher else "Unassigned",
-            "start_time": tc.start_time.strftime("%H:%M") if tc else "",
-            "end_time": tc.end_time.strftime("%H:%M") if tc else "",
+            "teacher_id": teacher_id if teacher_id is not None else allocated_teacher_id,
+            "teacher_name": teacher_name if teacher_id is not None else "Unassigned",
+            "start_time": time.fromisoformat(start).strftime("%H:%M") if start else "",
+            "end_time": time.fromisoformat(end).strftime("%H:%M") if end else "",
             "kind": "cancelled",
             "status": "CANCELLED",
         })
@@ -1176,33 +1210,33 @@ def admin_dashboard():
     status_order = {"ONGOING": 0, "UPCOMING": 1, "COMPLETED": 2, "CANCELLED": 3}
     today_rows.sort(key=lambda x: (x.get("start_time") or "99:99", status_order.get(x.get("status"), 9), x.get("subject") or ""))
 
-    recent_payment_rows = (db.session.query(FeePayment, Student.name, Student.student_id)
-        .join(Student, Student.id == FeePayment.student_id)
-        .order_by(FeePayment.payment_date.desc(), FeePayment.id.desc()).limit(6).all())
     recent_payments = [{
-        "receipt_number": p.receipt_number,
+        "receipt_number": receipt,
         "student_name": name,
-        "student_id": student_id,
-        "month": p.fee_month.strftime("%B %Y"),
-        "amount": float(p.amount),
-        "discount": float(p.discount_amount or 0),
-        "credited": float(p.amount + (p.discount_amount or 0)),
-        "method": p.payment_method,
-        "payment_date": iso_ist(p.payment_date),
-    } for p, name, student_id in recent_payment_rows]
+        "student_id": student_code,
+        "month": date.fromisoformat(month).strftime("%B %Y"),
+        "amount": float(amount),
+        "discount": float(discount or 0),
+        "credited": float(Decimal(amount) + Decimal(discount or "0")),
+        "method": method,
+        "payment_date": iso_ist(_dashboard_datetime(paid_at)),
+    } for receipt, name, student_code, month, amount, discount, method, paid_at in records["recent"]]
 
     data = {
-        "total_students": totals.total_students,
-        "total_teachers": totals.active_teachers,
+        "total_students": total_students,
+        "total_teachers": total_teachers,
         "total_classes": total_classes,
-        "complaints": totals.open_complaints,
-        "enquiries": totals.new_enquiries,
-        "notifications": _admin_notification_data(totals),
-        "active_teachers": totals.active_teachers,
+        "complaints": complaints,
+        "enquiries": enquiries,
+        "notifications": {
+            "complaints": {"latest": iso_ist(_dashboard_datetime(latest_complaint)), "count": complaints},
+            "enquiries": {"latest": iso_ist(_dashboard_datetime(latest_enquiry)), "count": enquiries},
+        },
+        "active_teachers": total_teachers,
         "active_classes": total_classes,
-        "this_month_collection": float(totals.collection),
-        "this_month_discount": float(totals.discount),
-        "this_month_credited": float(totals.collection + totals.discount),
+        "this_month_collection": float(collection),
+        "this_month_discount": float(discount),
+        "this_month_credited": float(Decimal(collection) + Decimal(discount)),
         "today_classes_count": len(today_rows),
         "cancelled_classes": sum(1 for x in today_rows if x["status"] == "CANCELLED"),
         "running_classes": sum(1 for x in today_rows if x["status"] == "ONGOING"),
@@ -1210,7 +1244,7 @@ def admin_dashboard():
         "recent_payments": recent_payments,
     }
     if section != "overview":
-        data.update(_admin_dashboard_fees())
+        data.update(_admin_dashboard_fees(records, today))
     return _dashboard_response(data)
 
 
@@ -2727,6 +2761,10 @@ def _fee_enrollments(student_ids):
                     or_(StudentClass.status == "active", StudentClass.completed_at.is_not(None),
                         StudentClass.completed_fee_periods.is_not(None)))
             .all())
+    return _group_fee_enrollments(rows)
+
+
+def _group_fee_enrollments(rows):
     enrollments = {}
     for student_id, class_id, assigned_at, status, completed_at, archived, admission_date in rows:
         periods = [(date.fromisoformat(start), date.fromisoformat(end)) for start, end in archived or ()]
@@ -2826,8 +2864,6 @@ def _fee_month_balances_bulk(student_ids):
     workload. This version keeps the same fee/fine rules but precomputes
     cumulative payments by date and monthly fee bases.
     """
-    from bisect import bisect_right
-
     ids = list({int(x) for x in student_ids if x})
     if not ids:
         return {}
@@ -2846,11 +2882,16 @@ def _fee_month_balances_bulk(student_ids):
         .order_by(FeePayment.student_id, FeePayment.payment_date, FeePayment.id)
         .all()
     )
+    return _calculate_fee_month_balances(ids, class_by_student, fee_by_class, payments, today_ist())
+
+
+def _calculate_fee_month_balances(ids, class_by_student, fee_by_class, payments, today):
+    from bisect import bisect_right
+
     payments_by_student = {sid: [] for sid in ids}
     for pay in payments:
         payments_by_student.setdefault(pay.student_id, []).append(pay)
 
-    today = today_ist()
     today_month = today.replace(day=1)
 
     # Fee base is determined by class/month, so calculate it once per class
