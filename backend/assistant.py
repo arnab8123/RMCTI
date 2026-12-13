@@ -381,7 +381,7 @@ def assistant_status():
 def _local_assistant(ctx, message):
     """Keep common, read-only admin lookups useful without a Gemini key."""
     text = M.norm(message)
-    if any(term in text for term in ("hello", "hi", "hey", "help", "what can you do")):
+    if any(re.search(r"\b" + re.escape(term) + r"\b", text) for term in ("hello", "hi", "hey", "help")) or "what can you do" in text:
         return {"reply": "Gemini is not configured, so I’m in local lookup mode. Try **all students**, **all teachers**, **fee due**, **today’s classes**, **attendance summary**, or **dashboard summary**.", "steps": [], "pending": [], "cards": []}
 
     tool_name, args = None, {}
