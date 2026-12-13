@@ -389,12 +389,18 @@ def _local_assistant(ctx, message, *, local_mode=True):
     tool_name, args = None, {}
     if "student" in text and not any(term in text for term in ("fee", "fees", "due", "dues", "paid", "unpaid", "outstanding")):
         tool_name = "find_students"
-        if not any(term in text for term in ("all", "list", "every", "how many", "count")):
+        if any(term in text for term in ("how many", "count")):
+            if "all" in text: args["status"] = "all"
+            elif "inactive" in text: args["status"] = "inactive"
+        elif not any(term in text for term in ("all", "list", "every")):
             query = re.sub(r"\b(show|find|search|student|students|details|for|about|who is|me)\b", " ", text)
             args = {"query": query.strip()}
     elif "teacher" in text:
         tool_name = "find_teachers"
-        if not any(term in text for term in ("all", "list", "every", "how many", "count")):
+        if any(term in text for term in ("how many", "count")):
+            if "all" in text: args["status"] = "all"
+            elif "inactive" in text: args["status"] = "inactive"
+        elif not any(term in text for term in ("all", "list", "every")):
             query = re.sub(r"\b(show|find|search|teacher|teachers|details|for|about|who is|me)\b", " ", text)
             args = {"query": query.strip()}
     elif any(term in text for term in ("fee", "fees", "due", "dues", "paid", "outstanding", "pending")):
@@ -421,11 +427,17 @@ def _local_assistant(ctx, message, *, local_mode=True):
         reply = str(result["error"])
     elif tool_name == "find_students":
         rows = result.get("students", [])
-        reply = f"### Students ({result.get('total', 0)})\n\n| Name | ID | Phone |\n|---|---|---|\n" + "\n".join(f"| {r['name']} | {r['id']} | {r['phone']} |" for r in rows)
+        if any(term in text for term in ("how many", "count")):
+            reply = f"There are {result.get('total', 0)} {args.get('status', 'active')} students."
+        else:
+            reply = f"### Students ({result.get('total', 0)})\n\n| Name | ID | Phone |\n|---|---|---|\n" + "\n".join(f"| {r['name']} | {r['id']} | {r['phone']} |" for r in rows)
         if not rows: reply += "\nNo matching students found."
     elif tool_name == "find_teachers":
         rows = result.get("teachers", [])
-        reply = f"### Teachers ({result.get('total', 0)})\n\n| Name | ID | Phone | Courses |\n|---|---|---|---|\n" + "\n".join(f"| {r['name']} | {r['id']} | {r['phone']} | {', '.join(r['courses']) or '—'} |" for r in rows)
+        if any(term in text for term in ("how many", "count")):
+            reply = f"There are {result.get('total', 0)} {args.get('status', 'active')} teachers."
+        else:
+            reply = f"### Teachers ({result.get('total', 0)})\n\n| Name | ID | Phone | Courses |\n|---|---|---|---|\n" + "\n".join(f"| {r['name']} | {r['id']} | {r['phone']} | {', '.join(r['courses']) or '—'} |" for r in rows)
         if not rows: reply += "\nNo matching teachers found."
     elif tool_name == "fee_status":
         if "list" in result:
