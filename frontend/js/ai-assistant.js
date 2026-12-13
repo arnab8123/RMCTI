@@ -32,8 +32,8 @@
     Api.get('/admin/assistant/status').then((s) => {
       if (!pill) return;
       pill.className = 'ai-pill ' + (s.configured ? 'ok' : 'warn');
-      pill.innerHTML = s.configured ? `<i></i>Gemini connected` : `<i></i>API key missing`;
-      pill.title = s.configured ? `Model: ${s.model}` : 'Set GEMINI_API_KEY on the server';
+      pill.innerHTML = s.configured ? `<i></i>Gemini connected` : `<i></i>Local lookup mode`;
+      pill.title = s.configured ? `Model: ${s.model}` : 'Common admin lookups work locally. Add GEMINI_API_KEY for free-form requests and changes.';
     }).catch(() => { if (pill) { pill.className = 'ai-pill warn'; pill.innerHTML = '<i></i>Status unknown'; } });
 
     // ---- helpers -----------------------------------------------------------------------

@@ -17,6 +17,7 @@ functions at the bottom), so the agent loop is testable with a fake Gemini.
 import json
 import logging
 import os
+import re
 import secrets
 import socket
 import time
@@ -346,7 +347,10 @@ class FlaskApi:
     def __init__(self):
         from flask import current_app, request
         self._client = current_app.test_client()
-        self._headers = {"Authorization": request.headers.get("Authorization", "")}
+        # Portal requests usually authenticate with an HttpOnly cookie. Pass
+        # it (and its CSRF token) through to the in-process REST client.
+        self._headers = {key: request.headers[key] for key in ("Authorization", "Cookie", "X-CSRF-TOKEN")
+                         if request.headers.get(key)}
         self._env = {"REMOTE_ADDR": request.remote_addr or "127.0.0.1"}
 
     def __call__(self, method, path, params=None, body=None):
@@ -368,7 +372,72 @@ def _context(user):
 
 def assistant_status():
     return {"configured": bool(_cfg("GEMINI_API_KEY")), "model": _cfg("GEMINI_MODEL", DEFAULT_MODEL),
+            "local_mode": True,
             "confirm_risky": _cfg("AI_CONFIRM_RISKY", "1").lower() not in ("0", "false", "no", "off")}
+
+
+def _local_assistant(ctx, message):
+    """Keep common, read-only admin lookups useful without a Gemini key."""
+    text = M.norm(message)
+    if any(term in text for term in ("hello", "hi", "hey", "help", "what can you do")):
+        return {"reply": "Gemini is not configured, so I’m in local lookup mode. Try **all students**, **all teachers**, **fee due**, **today’s classes**, **attendance summary**, or **dashboard summary**.", "steps": [], "pending": [], "cards": []}
+
+    tool_name, args = None, {}
+    if "student" in text:
+        tool_name = "find_students"
+        if not any(term in text for term in ("all", "list", "every", "how many", "count")):
+            query = re.sub(r"\b(show|find|search|student|students|details|for|about|who is|me)\b", " ", text)
+            args = {"query": query.strip()}
+    elif "teacher" in text:
+        tool_name = "find_teachers"
+        if not any(term in text for term in ("all", "list", "every", "how many", "count")):
+            query = re.sub(r"\b(show|find|search|teacher|teachers|details|for|about|who is|me)\b", " ", text)
+            args = {"query": query.strip()}
+    elif any(term in text for term in ("fee", "fees", "due", "dues", "paid", "outstanding", "pending")):
+        tool_name = "fee_status"
+        if any(term in text for term in ("haven't paid", "hasn't paid", "not paid", "unpaid", "fee due", "fees due", "pending")):
+            args = {"status": "DUE"}
+    elif "attendance" in text or "attendence" in text:
+        tool_name = "attendance"
+    elif "today" in text and any(term in text for term in ("class", "schedule", "routine")):
+        tool_name, args = "class_schedule", {"date": ctx.today.isoformat()}
+    elif any(term in text for term in ("dashboard", "summary", "overview", "monthly collection")):
+        tool_name = "dashboard"
+    elif any(term in text for term in ("class", "course")):
+        tool_name = "find_courses"
+
+    if not tool_name:
+        return {"reply": "I’m in local lookup mode because Gemini is not configured. I can look up students, teachers, fees, today’s classes, attendance, courses, or dashboard totals. Add a Gemini API key on the server for free-form requests and changes.", "steps": [], "pending": [], "cards": []}
+
+    state = {"pending": [], "cards": [], "steps": [], "secret": "", "confirm_risky": True}
+    result = _dispatch(ctx, tool_name, args, state)
+    if result.get("error"):
+        reply = str(result["error"])
+    elif tool_name == "find_students":
+        rows = result.get("students", [])
+        reply = f"### Students ({result.get('total', 0)})\n\n| Name | ID | Phone |\n|---|---|---|\n" + "\n".join(f"| {r['name']} | {r['id']} | {r['phone']} |" for r in rows)
+        if not rows: reply += "\nNo matching students found."
+    elif tool_name == "find_teachers":
+        rows = result.get("teachers", [])
+        reply = f"### Teachers ({result.get('total', 0)})\n\n| Name | ID | Phone | Courses |\n|---|---|---|---|\n" + "\n".join(f"| {r['name']} | {r['id']} | {r['phone']} | {', '.join(r['courses']) or '—'} |" for r in rows)
+        if not rows: reply += "\nNo matching teachers found."
+    elif tool_name == "fee_status":
+        if "list" in result:
+            rows = result.get("list", [])
+            reply = f"### Fees · {result.get('month', '')}\n\n| Student | ID | Fee | Paid | Remaining | Status |\n|---|---|---:|---:|---:|---|\n" + "\n".join(f"| {r['name']} | {r['id']} | ₹{r['fee']} | ₹{r['paid']} | ₹{r['remaining']} | {r['status']} |" for r in rows)
+            if not rows: reply += "\nNo matching fee records found."
+        else:
+            s = result.get("student", {})
+            reply = f"### Fees · {s.get('name', 'Student')} ({s.get('id', '')})\n\nMonthly fee: ₹{result.get('monthly_fee', 0)} · Total paid: ₹{result.get('total_paid', 0)} · Remaining: ₹{result.get('total_remaining', 0)}"
+    elif tool_name == "class_schedule":
+        rows = result.get("classes", [])
+        reply = "### Today’s classes\n\n| Time | Course | Teacher | Room |\n|---|---|---|---|\n" + "\n".join(f"| {r['time']} | {r['course']} | {r['teacher']} | {r['room']} |" for r in rows)
+        if not rows: reply += "\nThere are no scheduled classes today."
+    elif tool_name == "attendance":
+        reply = "### Attendance summary\n\n" + "\n".join(f"- **{key.replace('_', ' ').title()}:** {value}" for key, value in result.items() if value is not None)
+    else:
+        reply = "### Dashboard summary\n\n" + "\n".join(f"- **{key.replace('_', ' ').title()}:** {value}" for key, value in result.items() if value is not None)
+    return {"reply": reply, "steps": state["steps"], "pending": [], "cards": state["cards"]}
 
 
 def assistant_chat(message, history, user):
@@ -376,12 +445,10 @@ def assistant_chat(message, history, user):
     message = str(message or "").strip()[:4000]
     if not message:
         return {"reply": "What would you like to do?", "steps": [], "pending": [], "cards": []}
-    if not _cfg("GEMINI_API_KEY"):
-        return {"error": "not_configured", "steps": [], "pending": [], "cards": [],
-                "reply": "The AI isn't switched on yet: **GEMINI_API_KEY** is missing on the server. Add a key from "
-                         "Google AI Studio to the environment settings, restart, and I'll be ready."}
     try:
         ctx = _context(user)
+        if not _cfg("GEMINI_API_KEY"):
+            return _local_assistant(ctx, message)
         return run_agent(ctx, message, history, current_app.config["SECRET_KEY"],
                          confirm_risky=assistant_status()["confirm_risky"],
                          budget=int(_cfg("AI_TIME_BUDGET", "55") or 55))
