@@ -32,7 +32,7 @@ from .assistant_tools import TOOLS, Ctx, Pending, ToolError, declarations
 
 log = logging.getLogger("rmcti.ai")
 
-DEFAULT_MODEL = "gemini-3.5-flash"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
 API_ROOT = "https://generativelanguage.googleapis.com/v1beta/models"
 MAX_STEPS = 8
 CONFIRM_MAX_AGE = 15 * 60
@@ -76,7 +76,7 @@ def _generation_config(model):
         cfg["temperature"] = float(temp)
     elif not is3:                       # Google recommends leaving Gemini 3 at its default temperature
         cfg["temperature"] = 0.3
-    level = _cfg("GEMINI_THINKING_LEVEL", "low")
+    level = _cfg("GEMINI_THINKING_LEVEL", "minimal")
     if is3 and level and not _thinking_rejected:
         cfg["thinkingConfig"] = {"thinkingLevel": level}
     return cfg
