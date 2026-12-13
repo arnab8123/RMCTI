@@ -48,11 +48,8 @@ const Page = (() => {
   }
 
 
-  async function refreshAdminDashboardNotifications() {
+  function renderAdminDashboardNotifications(data) {
     const boxes = [...document.querySelectorAll('[data-notification-box]')];
-    if (!boxes.length) return;
-    let data;
-    try { data = await Api.get('/notifications'); } catch { return; }
     const values = {
       complaints: String(data.complaints?.latest || ''),
       enquiries: String(data.enquiries?.latest || '')
@@ -80,6 +77,11 @@ const Page = (() => {
         },{passive:true});
       }
     });
+  }
+
+  async function refreshAdminDashboardNotifications() {
+    const data = await Api.get('/notifications');
+    renderAdminDashboardNotifications(data);
   }
 
   async function dashboard(role) {
@@ -207,7 +209,8 @@ const Page = (() => {
         }catch(x){U.toast(x.message||'Could not load course details','error')}
       });
 
-      void refreshAdminDashboardNotifications().catch(console.error);
+      if (d.notifications) renderAdminDashboardNotifications(d.notifications);
+      else void refreshAdminDashboardNotifications().catch(console.error);
       clearInterval(window.__rmctiAdminDashboardTimer);
       window.__rmctiAdminDashboardTimer=setInterval(()=>{
         if (!document.hidden) void refreshAdminDashboardNotifications().catch(console.error);
