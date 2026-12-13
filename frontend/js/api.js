@@ -14,11 +14,13 @@ const Api = {
     const r = await fetch(API + path, {...opt, credentials:"include", headers:h});
     let d = {};
     try { d = await r.json(); } catch {}
-    if (r.status === 401) {
+    const signingIn = path === '/auth/login' && method === 'POST';
+    if (r.status === 401 && !signingIn) {
       sessionStorage.clear(); localStorage.removeItem("rmcti_user");
       location.href = "../login.html";
       throw Error("Session expired");
     }
+    if (r.status === 429 && signingIn) throw Error('Too many sign-in attempts. Please wait a minute and try again.');
     if (!r.ok || d.success === false) throw Error(d.message || "Request failed");
     return d.data;
   },

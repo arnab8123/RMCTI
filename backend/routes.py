@@ -3,7 +3,7 @@ from flask_jwt_extended import create_access_token,jwt_required,get_jwt,set_acce
 from sqlalchemy import or_,func
 from sqlalchemy.orm import joinedload, load_only
 from sqlalchemy.exc import IntegrityError
-from datetime import date,datetime,timedelta,time
+from datetime import date,datetime,timedelta,time,timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 import os,uuid,json,csv,time as time_module
@@ -16,9 +16,11 @@ from .database import db
 from .extensions import limiter
 from .models import *
 from .auth import roles,current_user
+from .official_documents import official_documents
 from .utils import *
 
 api=Blueprint("api",__name__,url_prefix="/api")
+api.register_blueprint(official_documents)
 
 
 @api.get("/uploads/photos/<path:filename>")
@@ -38,13 +40,8 @@ def uploaded_photo(filename):
         return err("Photo not found", 404)
     mime = asset.mime_type if asset.mime_type in {"image/jpeg", "image/png", "image/webp"} else "application/octet-stream"
     try:
-        if asset.cloudinary_resource_type == "r2" and asset.storage_key:
-            client, bucket = _r2_client()
-            obj = client.get_object(Bucket=bucket, Key=asset.storage_key)
-            payload = obj["Body"].read()
-        elif asset.data:
-            payload = asset.data
-        else:
+        payload = _stored_photo_bytes(asset)
+        if not payload:
             return err("Photo not found", 404)
         return Response(payload, mimetype=mime, headers={"Cache-Control": "private, max-age=3600", "Vary": "Cookie"})
     except Exception:
@@ -66,6 +63,18 @@ def _r2_client():
         raise RuntimeError("Cloudflare R2 is not configured. Set R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET_NAME.")
     client=boto3.client("s3", endpoint_url=f"https://{account_id}.r2.cloudflarestorage.com", aws_access_key_id=access_key, aws_secret_access_key=secret_key, region_name="auto")
     return client,bucket
+
+
+def _stored_photo_bytes(asset):
+    if asset.cloudinary_resource_type != "r2" or not asset.storage_key:
+        return asset.data
+    client, bucket = _r2_client()
+    body = client.get_object(Bucket=bucket, Key=asset.storage_key)["Body"]
+    try:
+        return body.read()
+    finally:
+        body.close()
+
 
 def _r2_upload(data, filename, folder="rmcti/files", resource_type="auto", content_type=None):
     client,bucket=_r2_client()
@@ -252,7 +261,7 @@ def login():
     expires = timedelta(days=current_app.config.get("JWT_REMEMBER_ME_DAYS", 30)) if remember else current_app.config["JWT_ACCESS_TOKEN_EXPIRES"]
     token=create_access_token(identity=str(u.id), expires_delta=expires)
     response,status=ok({"user":user_profile(u),"remember":remember},"Login successful")
-    set_access_cookies(response,token)
+    set_access_cookies(response, token, max_age=int(expires.total_seconds()) if remember else None)
     return response,status
 
 @api.post("/auth/logout")
@@ -424,15 +433,18 @@ def _student_objs_bulk(students, private=True, include_fee_status=False):
     out=[]
     for s in students:
         p=parents.get(s.parent_id) if s.parent_id else None
-        current_month_status=None
         if include_fee_status:
             # Use the already-computed bulk fee result for this row.
             balance_rows=balance_by_student.get(s.id, [])
             current_row=next((x for x in balance_rows if x["month"]==month),None)
-            current_month_status=current_row["status"] if current_row else "N/A"
         x={"id":s.id,"student_id":s.student_id,"name":s.name,"photo":s.photo,"gender":s.gender,"dob":s.dob.isoformat() if s.dob else None,"phone":s.phone,"aadhaar_number":s.aadhaar_number,"school_name":s.school_name,"admission_date":s.admission_date.isoformat() if s.admission_date else None,"status":s.status,"classes":classes_by_student.get(s.id,[])}
         if include_fee_status:
-            x["current_month_status"]=current_month_status
+            x["current_month_status"] = current_row["status"] if current_row else "N/A"
+            open_rows = [row for row in balance_rows if row["balance"] > 0]
+            if open_rows:
+                x["fee_status"] = "PARTIAL" if any(row["status"] == "PARTIAL" for row in open_rows) else "DUE"
+            else:
+                x["fee_status"] = "PAID" if any(row["status"] == "PAID" for row in balance_rows) else "N/A"
         if private:
             x["address"]=s.address
             x["parent"]={"name":p.name,"relationship":p.relationship,"phone":p.phone,"email":p.email,"address":p.address} if p else None
@@ -1020,29 +1032,21 @@ def admin_dashboard():
     fine_amount = Decimal("0.00")
     pending_students = []
     for student in active_students:
-        balances = balances_by_student.get(student.id, [])
-        current = next((x for x in balances if x["month"] == month), None)
-        if not current or current["due"] <= Decimal("0.00"):
+        open_rows = [row for row in balances_by_student.get(student.id, ()) if row["balance"] > 0]
+        if not open_rows:
             continue
-        if current["balance"] > Decimal("0.00"):
-            due_count += 1
-            pending_amount += current["balance"]
-            fine_amount += max(Decimal("0.00"), current["due"] - current["base"])
-            if current["status"] == "PARTIAL":
-                partial_amount += current["balance"]
-                pending_students.append({
-                    "student_id": student.student_id,
-                    "name": student.name,
-                    "amount": float(current["balance"]),
-                    "status": current["status"],
-                })
-            else:
-                pending_students.append({
-                    "student_id": student.student_id,
-                    "name": student.name,
-                    "amount": float(current["balance"]),
-                    "status": current["status"],
-                })
+        outstanding = sum(row["balance"] for row in open_rows)
+        partial = sum(row["balance"] for row in open_rows if row["status"] == "PARTIAL")
+        due_count += 1
+        pending_amount += outstanding
+        partial_amount += partial
+        fine_amount += sum(max(Decimal("0.00"), row["due"] - row["base"]) for row in open_rows)
+        pending_students.append({
+            "student_id": student.student_id,
+            "name": student.name,
+            "amount": float(outstanding),
+            "status": "PARTIAL" if partial else "DUE",
+        })
 
     collection = (db.session.query(func.coalesce(func.sum(FeePayment.amount), 0))
         .filter(FeePayment.fee_month == month).scalar()) or Decimal("0.00")
@@ -1918,20 +1922,41 @@ def class_schedule_week(id):
 @api.delete("/student-classes/<int:id>")
 @roles("admin")
 def remove_student_class(id):
-    sc=StudentClass.query.get(id)
+    sc=StudentClass.query.filter_by(id=id).with_for_update().first()
     if not sc:return err("Class assignment not found",404)
+    if sc.completed_at:
+        student = db.session.get(Student, sc.student_id)
+        _archive_completed_fee_period(sc, student.admission_date if student else None)
     sc.status="inactive"
+    sc.completed_at = None
     db.session.commit()
     return ok(message="Student removed from course")
+
+def _end_student_assignment(class_id, student_id, *, completed=False):
+    assignment = (StudentClass.query.filter_by(class_id=class_id, student_id=student_id, status="active")
+                  .with_for_update().first())
+    if not assignment:
+        return err("Active student assignment not found", 404)
+    assignment.status = "inactive"
+    assignment.completed_at = datetime.utcnow() if completed else None
+    if completed:
+        audit(current_user().id, "complete", "student_class", assignment.id)
+    db.session.commit()
+    return ok(message="Course marked complete" if completed else "Student removed from course")
+
 
 @api.delete("/classes/<int:class_id>/students/<int:student_id>")
 @roles("admin")
 def remove_student_from_class(class_id,student_id):
-    sc=StudentClass.query.filter_by(class_id=class_id,student_id=student_id,status="active").first()
-    if not sc:return err("Active student assignment not found",404)
-    sc.status="inactive"
-    db.session.commit()
-    return ok(message="Student removed from course")
+    return _end_student_assignment(class_id, student_id)
+
+
+@api.post("/classes/<int:class_id>/students/<int:student_id>/complete")
+@roles("admin")
+def complete_student_course(class_id, student_id):
+    return _end_student_assignment(class_id, student_id, completed=True)
+
+
 @api.post("/classes")
 @roles("admin")
 def add_class():
@@ -2124,11 +2149,13 @@ def add_student_class():
     except (TypeError,ValueError):return err("Invalid student or course")
     if not s or not c:return err("Student or course not found",404)
     if s.status!="active" or c.status!="active":return err("Only active students and courses can be assigned")
-    existing=StudentClass.query.filter_by(student_id=sid,class_id=cid).first()
+    existing=StudentClass.query.filter_by(student_id=sid,class_id=cid).with_for_update().first()
     if existing and existing.status=="active":return err("Student is already assigned",409)
     if StudentClass.query.filter_by(class_id=cid,status="active").count()>=c.max_students:return err("Course capacity reached",409)
     if existing:
+        _archive_completed_fee_period(existing, s.admission_date)
         existing.status="active";existing.assigned_at=datetime.utcnow()
+        existing.completed_at = None
     else:db.session.add(StudentClass(student_id=sid,class_id=cid))
     db.session.commit();return ok(message="Student assigned to course")
 
@@ -2636,33 +2663,96 @@ def remove_fee_structure(id):
         db.session.rollback()
         return err("Could not delete fee structure",500)
 
+def _enrollment_ist_date(timestamp):
+    if timestamp is None:
+        return None
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    return timestamp.astimezone(IST).date()
+
+
+def _archive_completed_fee_period(assignment, admission_date):
+    completed = _enrollment_ist_date(assignment.completed_at)
+    if completed is None:
+        return
+    joined = _enrollment_ist_date(assignment.assigned_at) or admission_date or completed
+    assignment.completed_fee_periods = [*(assignment.completed_fee_periods or []),
+                                        [joined.isoformat(), completed.isoformat()]]
+
+
+def _fee_enrollments(student_ids):
+    """Return active and completed billing periods by student and course."""
+    if not student_ids:
+        return {}
+    rows = (db.session.query(StudentClass.student_id, StudentClass.class_id, StudentClass.assigned_at,
+                             StudentClass.status, StudentClass.completed_at, StudentClass.completed_fee_periods,
+                             Student.admission_date)
+            .join(Student, Student.id == StudentClass.student_id)
+            .filter(StudentClass.student_id.in_(student_ids),
+                    or_(StudentClass.status == "active", StudentClass.completed_at.is_not(None),
+                        StudentClass.completed_fee_periods.is_not(None)))
+            .all())
+    enrollments = {}
+    for student_id, class_id, assigned_at, status, completed_at, archived, admission_date in rows:
+        periods = [(date.fromisoformat(start), date.fromisoformat(end)) for start, end in archived or ()]
+        if status == "active" or completed_at:
+            completed = _enrollment_ist_date(completed_at)
+            joined = _enrollment_ist_date(assigned_at) or admission_date or completed or today_ist()
+            periods.append((joined, completed))
+        if periods:
+            enrollments.setdefault(student_id, {})[class_id] = periods
+    return enrollments
+
+
+def _fee_join_for_month(periods, month):
+    # Two enrollments in the same course and month still incur one monthly fee.
+    return min((joined for joined, completed in periods
+                if joined.replace(day=1) <= month and (completed is None or completed >= month)), default=None)
+
+
+def _fee_rows_by_class(class_ids):
+    if not class_ids:
+        return {}
+    rows = (FeeStructure.query.join(Class, Class.id == FeeStructure.class_id)
+            .filter(FeeStructure.class_id.in_(class_ids), Class.course_type == "paid",
+                    FeeStructure.status == "active")
+            .order_by(FeeStructure.class_id, FeeStructure.effective_from.desc(), FeeStructure.id.desc()).all())
+    fee_by_class = {}
+    for row in rows:
+        fee_by_class.setdefault(row.class_id, []).append(row)
+    return fee_by_class
+
+
 def _fee_rows_for_student(sid):
-    """Load the student's active fee structures once for all fee calculations."""
-    assigned_ids={x.class_id for x in StudentClass.query.filter_by(student_id=sid,status="active").all()}
-    if not assigned_ids:
-        return []
-    return (FeeStructure.query
-        .join(Class,Class.id==FeeStructure.class_id)
-        .filter(FeeStructure.class_id.in_(assigned_ids),Class.course_type=="paid",FeeStructure.status=="active")
-        .order_by(FeeStructure.class_id.asc(),FeeStructure.effective_from.desc(),FeeStructure.id.desc()).all())
+    enrollments = _fee_enrollments([sid]).get(sid, {})
+    fees = _fee_rows_by_class(enrollments.keys())
+    return {class_id: (periods, fees[class_id])
+            for class_id, periods in enrollments.items() if class_id in fees}
+
+
+def _fee_structure_for_month(rows, month):
+    return next((row for row in rows if row.effective_from <= month and
+                 (row.effective_to is None or row.effective_to >= month)), None)
+
+
+def _applicable_fee_structures(rows, month):
+    month = month.replace(day=1)
+    applicable = {}
+    for class_id, (periods, structures) in rows.items():
+        if _fee_join_for_month(periods, month) is not None:
+            structure = _fee_structure_for_month(structures, month)
+            if structure:
+                applicable[class_id] = structure
+    return applicable
 
 
 def _fee_base_for_month(rows, month):
-    m=month.replace(day=1)
-    latest={}
-    for row in rows:
-        if row.effective_from<=m and (row.effective_to is None or row.effective_to>=m):
-            latest.setdefault(row.class_id,row)
-    return sum((Decimal(str(row.monthly_fee)) for row in latest.values()),Decimal("0.00"))
+    return sum((row.monthly_fee for row in _applicable_fee_structures(rows, month).values()), Decimal("0.00"))
 
 
 def _fee_courses_for_month(rows, month):
     """Return the paid courses and active teachers contributing to a fee month."""
-    applicable = {}
-    for structure in rows:
-        if (structure.effective_from <= month
-                and (structure.effective_to is None or structure.effective_to >= month)):
-            applicable.setdefault(structure.class_id, structure)
+    applicable = _applicable_fee_structures(rows, month)
     course_ids = list(applicable)
     courses = {c.id: c for c in Class.query.filter(Class.id.in_(course_ids or [-1])).all()}
     subject_ids = {c.subject_id for c in courses.values()}
@@ -2691,17 +2781,6 @@ def _fee_courses_for_month(rows, month):
     return details
 
 
-def _fee_for_month_from_rows(rows, month):
-    m=month.replace(day=1)
-    base=_fee_base_for_month(rows,m)
-    today=today_ist()
-    if base <= 0 or m > today.replace(day=1):
-        return base
-    months=(today.year-m.year)*12 + (today.month-m.month)
-    penalty_cycles=months + (1 if today.day >= 15 else 0)
-    return base + Decimal("50.00") * Decimal(max(0,penalty_cycles))
-
-
 def _fee_month_balances_bulk(student_ids):
     """Calculate fee balances for many students with bounded DB work and linear
     payment processing.
@@ -2713,54 +2792,16 @@ def _fee_month_balances_bulk(student_ids):
     cumulative payments by date and monthly fee bases.
     """
     from bisect import bisect_right
-    from datetime import timezone
 
     ids = list({int(x) for x in student_ids if x})
     if not ids:
         return {}
 
-    students = {
-        x.id: x
-        for x in Student.query.filter(Student.id.in_(ids)).all()
-    }
-
-    sc_rows = (
-        StudentClass.query
-        .filter(
-            StudentClass.student_id.in_(ids),
-            StudentClass.status == "active",
-        )
-        .all()
-    )
-
-    class_by_student = {sid: set() for sid in ids}
-    class_ids = set()
-    for sc in sc_rows:
-        class_by_student.setdefault(sc.student_id, set()).add(sc.class_id)
-        class_ids.add(sc.class_id)
-
-    if not class_ids:
+    class_by_student = _fee_enrollments(ids)
+    class_ids = {class_id for enrollments in class_by_student.values() for class_id in enrollments}
+    fee_by_class = _fee_rows_by_class(class_ids)
+    if not fee_by_class:
         return {sid: [] for sid in ids}
-
-    fee_rows = (
-        FeeStructure.query
-        .join(Class,Class.id==FeeStructure.class_id)
-        .filter(
-            FeeStructure.class_id.in_(class_ids),
-            Class.course_type == "paid",
-            FeeStructure.status == "active",
-        )
-        .order_by(
-            FeeStructure.class_id.asc(),
-            FeeStructure.effective_from.desc(),
-            FeeStructure.id.desc(),
-        )
-        .all()
-    )
-
-    fee_by_class = {}
-    for row in fee_rows:
-        fee_by_class.setdefault(row.class_id, []).append(row)
 
     # Load payments once. Convert payment dates once and build cumulative
     # totals so every "paid by the 15th" lookup is O(log n), not O(payments).
@@ -2787,51 +2828,27 @@ def _fee_month_balances_bulk(student_ids):
         if cached is not None:
             return cached
 
-        base = Decimal("0.00")
-        for row in fee_by_class.get(class_id, ()):
-            if (
-                row.effective_from <= month
-                and (row.effective_to is None or row.effective_to >= month)
-            ):
-                base += Decimal(str(row.monthly_fee))
-                # A class should contribute only its latest effective row.
-                break
-
-        fee_base_cache[key] = base
-        return base
+        row = _fee_structure_for_month(fee_by_class[class_id], month)
+        fee_base_cache[key] = row.monthly_fee if row else Decimal("0.00")
+        return fee_base_cache[key]
 
     result = {}
 
     for sid in ids:
-        student = students.get(sid)
-        assigned_classes = class_by_student.get(sid, set())
-        if not student or not assigned_classes:
+        enrollments = {class_id: periods for class_id, periods in class_by_student.get(sid, {}).items()
+                       if class_id in fee_by_class}
+        if not enrollments:
             result[sid] = []
             continue
 
-        rows = [
-            row
-            for class_id in assigned_classes
-            for row in fee_by_class.get(class_id, ())
-        ]
-        if not rows:
-            result[sid] = []
-            continue
-
-        effective_dates = [
-            row.effective_from.replace(day=1)
-            for row in rows
-            if row.effective_from
-        ]
-        start_candidates = [today_month]
-        if student.admission_date:
-            start_candidates.append(student.admission_date.replace(day=1))
-        start_candidates.extend(effective_dates)
-        start = min(start_candidates)
-
-        # Payments are already ordered by payment date. Precompute cumulative
-        # amount and the corresponding IST calendar date once.
+        # Keep existing payment months visible, including payments dated before
+        # enrollment. A month can carry a payment without accruing a fee.
+        start = min(joined.replace(day=1) for periods in enrollments.values() for joined, _ in periods)
         student_payments = payments_by_student.get(sid, [])
+        if student_payments:
+            start = min(start, min(payment.fee_month.replace(day=1) for payment in student_payments))
+
+        # Payments are ordered by date. Precompute cumulative totals for fine eligibility.
         payment_dates = []
         cumulative_paid = []
         running_total = Decimal("0.00")
@@ -2871,13 +2888,12 @@ def _fee_month_balances_bulk(student_ids):
         m = start
 
         while m <= today_month:
-            base = sum(
-                (
-                    class_fee_base(class_id, m)
-                    for class_id in assigned_classes
-                ),
-                Decimal("0.00"),
-            )
+            fees = []
+            for class_id, periods in enrollments.items():
+                joined = _fee_join_for_month(periods, m)
+                if joined is not None:
+                    fees.append((joined, class_fee_base(class_id, m)))
+            base = sum((fee for _, fee in fees), Decimal("0.00"))
             due = base
 
             # Preserve the existing rule: ₹50 is added on each applicable
@@ -2886,6 +2902,9 @@ def _fee_month_balances_bulk(student_ids):
             # base fees already allocated to prior months, plus carried credit.
             if base > 0:
                 cycle = m.replace(day=15)
+                # A student who joins after this month's cutoff should not get
+                # a late fine on the portion that was not due on that date.
+                after_first_cutoff = sum((fee for joined, fee in fees if joined > cycle), Decimal("0.00"))
                 while cycle <= today:
                     payments_to_date = paid_through(cycle)
                     available_for_current = max(
@@ -2895,10 +2914,11 @@ def _fee_month_balances_bulk(student_ids):
                     if running_credit > 0:
                         available_for_current += running_credit
 
-                    if due > available_for_current:
+                    if due - after_first_cutoff > available_for_current:
                         due += Decimal("50.00")
 
                     cycle = (cycle + timedelta(days=32)).replace(day=15)
+                    after_first_cutoff = Decimal("0.00")
 
             month_payments = p_by_month.get(m, ())
             incoming = sum(
@@ -2999,13 +3019,10 @@ def fees():
         student_query=student_query.filter(or_(Student.student_id.ilike(term),Student.name.ilike(term),Student.phone.ilike(term)))
     students=student_query.order_by(Student.name).limit(_bounded_limit(500,1000)).all()
     ids=[s.id for s in students]
-    sc_rows=StudentClass.query.filter(StudentClass.student_id.in_(ids or [-1]),StudentClass.status=="active").all()
-    fee_rows=(FeeStructure.query.join(StudentClass,StudentClass.class_id==FeeStructure.class_id).join(Class,Class.id==FeeStructure.class_id).filter(StudentClass.student_id.in_(ids or [-1]),StudentClass.status=="active",Class.course_type=="paid",FeeStructure.status=="active",FeeStructure.effective_from<=m).filter((FeeStructure.effective_to.is_(None))|(FeeStructure.effective_to>=m)).order_by(FeeStructure.class_id.asc(),FeeStructure.effective_from.desc(),FeeStructure.id.desc()).all())
-    latest_by_class={}
-    for f in fee_rows:latest_by_class.setdefault(f.class_id,f)
-    class_ids={sid:set() for sid in ids}
-    for sc in sc_rows:class_ids[sc.student_id].add(sc.class_id)
-    balances_by_student=_fee_month_balances_bulk(ids)
+    balances_by_student = _fee_month_balances_bulk(ids)
+    future_enrollments = _fee_enrollments(ids) if m > today_ist().replace(day=1) else {}
+    future_class_ids = {class_id for enrollments in future_enrollments.values() for class_id in enrollments}
+    future_fee_rows = _fee_rows_by_class(future_class_ids)
     payments=(FeePayment.query.filter(FeePayment.student_id.in_(ids or [-1]),FeePayment.fee_month==m)
               .order_by(FeePayment.payment_date.desc(),FeePayment.id.desc()).all())
     latest_by_student={}
@@ -3014,14 +3031,16 @@ def fees():
     for s in students:
         balance_rows=balances_by_student.get(s.id,[])
         current=next((x for x in balance_rows if x["month"]==m),None)
-        rows_for_student=[latest_by_class[cid] for cid in class_ids[s.id] if cid in latest_by_class]
-        due=_fee_for_month_from_rows(rows_for_student,m)
         if current:
             due=current["due"]
             month_paid=current["paid"]
             remaining=current["balance"]
             status=current["status"]
         else:
+            rows_for_student = {class_id: (periods, future_fee_rows[class_id])
+                                for class_id, periods in future_enrollments.get(s.id, {}).items()
+                                if class_id in future_fee_rows}
+            due = _fee_base_for_month(rows_for_student, m)
             month_paid=Decimal("0.00")
             remaining=max(Decimal("0.00"),due)
             status="DUE" if due>Decimal("0.00") else "N/A"
@@ -3067,10 +3086,6 @@ def pay_fee():
     try:
         sid=int(b.get("student_id")); s=Student.query.get(sid)
         if not s or s.status!="active": return err("Active student not found",404)
-        assigned_class_ids=[x.class_id for x in StudentClass.query.filter_by(student_id=sid,status="active").all()]
-        paid_course_exists=Class.query.filter(Class.id.in_(assigned_class_ids or [-1]),Class.course_type=="paid",Class.status=="active").first()
-        if not paid_course_exists:
-            return err("This student is enrolled only in free courses. No fee payment is required.",409)
         oldest_month,oldest_balance=oldest_due_month(sid)
         requested_month=str(b.get("month") or "").strip()
         m=date.fromisoformat(requested_month+"-01")
@@ -3175,6 +3190,116 @@ def receipt(id):
                "total_adjustment":float(p.amount+(p.discount_amount or 0)),
                "payment_method":p.payment_method,"payment_date":iso_ist(p.payment_date),
                "collected_by":a.name if a else "Admin","remaining":float(max(Decimal("0.00"),remaining))})
+
+
+# Verify a bcrypt hash for an unknown ID as well, keeping authentication timing
+# close to the known-ID case without slowing input validation.
+_UNKNOWN_STUDENT_HASH = "$2b$12$t6fI/2vlZJB7AL8WwMVTquuPpegYESszeBwnhV/6VmB5LfIcb.EQC"
+
+
+def _student_document_error(message, status=400, code=None):
+    from flask import jsonify
+
+    response = jsonify(success=False, message=message, code=code)
+    response.status_code = status
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+def _student_document_photo(student):
+    path = (student.photo or "").lstrip("/")
+    prefixes = ("api/uploads/photos/", "uploads/photos/", "backend/uploads/photos/")
+    prefix = next((prefix for prefix in prefixes if path.startswith(prefix)), None)
+    if not prefix:
+        return None
+    filename = path[len(prefix):]
+    if not filename or secure_filename(filename) != filename:
+        return None
+    try:
+        asset = db.session.get(PhotoAsset, filename)
+        if asset:
+            return _stored_photo_bytes(asset)
+        legacy = os.path.join(os.path.dirname(__file__), "uploads", "photos", filename)
+        if os.path.isfile(legacy):
+            with open(legacy, "rb") as photo:
+                return photo.read()
+    except Exception:
+        current_app.logger.warning("Could not load student photo for ID download", exc_info=True)
+    return None
+
+
+@api.post("/public/student-documents/download")
+@limiter.limit("8 per minute", scope="public_student_documents", on_breach=lambda _: _student_document_error(
+    "Too many download attempts. Please try again in a minute.", 429))
+def download_public_student_document():
+    from .student_document_pdf import fee_receipts_pdf, student_id_pdf
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _student_document_error("Enter your student ID and password.")
+    kind = payload.get("document_type")
+    if kind not in ("id_card", "receipt"):
+        return _student_document_error("Choose an ID card or receipt.")
+    student_code = payload.get("student_id")
+    password = payload.get("password")
+    if (not isinstance(student_code, str) or not student_code.strip() or len(student_code.strip()) > 30
+            or not isinstance(password, str) or not password or len(password) > 1024):
+        return _student_document_error("Enter a valid student ID and password.")
+
+    month = None
+    if kind == "receipt":
+        value = payload.get("month")
+        try:
+            if not isinstance(value, str) or len(value) != 7:
+                raise ValueError
+            month = date.fromisoformat(value + "-01")
+        except ValueError:
+            return _student_document_error("Select a valid receipt month.")
+
+    credentials = (db.session.query(Student, User.password_hash)
+        .join(User, User.id == Student.user_id)
+        .filter(Student.student_id == student_code.strip(), Student.status == "active",
+                User.role == "student", User.is_active.is_(True))
+        .first())
+    try:
+        password_valid = cp(password, credentials.password_hash if credentials else _UNKNOWN_STUDENT_HASH)
+    except ValueError:
+        password_valid = False
+    if not credentials or not password_valid:
+        return _student_document_error("Invalid student ID or password.", 401)
+    student = credentials.Student
+
+    if kind == "id_card":
+        photo = _student_document_photo(student)
+        try:
+            document = student_id_pdf(student, photo)
+        except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+            if not photo:
+                raise
+            document = student_id_pdf(student, None)
+        filename = f"{secure_filename(student.student_id) or 'student'}-id-card.pdf"
+    else:
+        balance = next((item for item in _fee_month_balances(student.id) if item["month"] == month), None)
+        if balance and balance["balance"] > 0:
+            return _student_document_error(
+                f"Fees are due for {month:%B %Y}. Remaining balance: ₹{balance['balance']:,.2f}.", 409, "FEE_DUE")
+        receipts = (db.session.query(Receipt, FeePayment, Admin.name)
+            .join(FeePayment, FeePayment.id == Receipt.fee_payment_id)
+            .outerjoin(Admin, Admin.user_id == FeePayment.collected_by)
+            .filter(FeePayment.student_id == student.id, FeePayment.fee_month == month)
+            .order_by(FeePayment.payment_date, FeePayment.id).all())
+        if not receipts:
+            return _student_document_error(f"No receipt is available for {month:%B %Y}.", 404)
+        courses = _fee_courses_for_month(_fee_rows_for_student(student.id), month)
+        course_name = ", ".join(f"{course['name']} ({course['batch']})" if course["batch"] else course["name"]
+                                for course in courses)
+        document = fee_receipts_pdf(student, month, receipts, balance, course_name)
+        filename = f"fee-receipt-{month:%Y-%m}.pdf"
+
+    response = send_file(document, mimetype="application/pdf", as_attachment=True, download_name=filename)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
 
 def teacher_for_user():
     return Teacher.query.filter_by(user_id=current_user().id).first()
@@ -3748,10 +3873,17 @@ def del_classwork(id):
 @roles("student")
 def student_dashboard():
     s=student_for_user();x=student_obj(s,private=False);now=datetime.now(ZoneInfo("Asia/Kolkata"));today=now.date();month=today.replace(day=1)
+    course_progress = (
+        db.session.query(Class.class_name, StudentClass.status)
+        .join(StudentClass, StudentClass.class_id == Class.id)
+        .filter(StudentClass.student_id == s.id, Class.status == "active",
+                or_(StudentClass.status == "active", StudentClass.completed_at.is_not(None)))
+        .order_by(Class.class_name, Class.id).all()
+    )
     class_ids=[c["class_id"] for c in x["classes"]]
     hw=[homework_obj(h) for h in Homework.query.filter(Homework.class_id.in_(class_ids or [-1]),Homework.due_date>=today).order_by(Homework.due_date).limit(5).all()]
-    paid=FeePayment.query.filter_by(student_id=s.id,fee_month=month).first();fee=applicable_fee(s.id,month)
     balances=_fee_month_balances(s.id)
+    fee = next((item["base"] for item in balances if item["month"] == month), Decimal("0.00"))
     total_due=sum((x["balance"] for x in balances),Decimal("0.00"))
     base_due=sum((max(Decimal("0.00"),x["base"]-x["paid"]) for x in balances),Decimal("0.00"))
     fine_due=max(Decimal("0.00"),total_due-base_due)
@@ -3779,6 +3911,8 @@ def student_dashboard():
                    "teacher_name":row["teacher_name"],"kind":row["kind"]}
     fee_status="PAID" if total_due<=0 else ("PARTIAL" if any(x["paid"]>0 for x in balances if x["balance"]>0) else "DUE")
     return ok({"student":x,"todays_classes":sorted(todays,key=lambda z:z["start_time"]),
+               "course_progress":[{"name":name,"status":"learning" if status=="active" else "completed"}
+                                  for name,status in course_progress],
                "upcoming_homework":hw,"current_fee":{"amount":float(total_due),"base_due":float(base_due),"fine_due":float(fine_due),"status":fee_status,"monthly_fee":float(fee)},
                "total_fee_due":float(total_due),"total_fee_base_due":float(base_due),"total_fee_fine_due":float(fine_due),
                "next_class":next_item})

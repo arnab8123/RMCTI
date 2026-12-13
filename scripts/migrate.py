@@ -363,8 +363,17 @@ def ensure_performance_indexes():
                 db.session.rollback()
 
 
+def ensure_student_course_completion():
+    columns = {column["name"] for column in inspect(db.engine).get_columns("student_classes")}
+    if "completed_at" not in columns:
+        db.session.execute(text("ALTER TABLE student_classes ADD COLUMN completed_at DATETIME NULL"))
+    if "completed_fee_periods" not in columns:
+        db.session.execute(text("ALTER TABLE student_classes ADD COLUMN completed_fee_periods JSON NULL"))
+
+
 with app.app_context():
     db.create_all()
+    ensure_student_course_completion()
     ensure_course_type_and_classwork_attachments()
     ensure_token_blocklist()
     ensure_ai_action_nonces()

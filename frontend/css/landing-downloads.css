@@ -1,0 +1,185 @@
+.landing-official {
+    position: relative;
+    flex-shrink: 0;
+}
+
+.landing-official [data-official-toggle] {
+    white-space: nowrap;
+    background: transparent;
+    border: 0;
+}
+
+header.fixed .landing-official [data-official-toggle]:is(:hover, :focus-visible) {
+    color: #167044;
+    text-shadow: none;
+}
+
+.dark-mode #main-content header.fixed .landing-official [data-official-toggle]:is(:hover, :focus-visible),
+#mobileMenu .landing-official-mobile [data-official-toggle]:is(:hover, :focus-visible) {
+    color: #86efac;
+    text-shadow: none;
+}
+
+header.fixed .landing-official [data-official-toggle]::after {
+    background: linear-gradient(90deg, #167044, #4ade80);
+}
+
+.landing-official-panel {
+    position: absolute;
+    top: 100%;
+    inset-inline-end: 0;
+    width: 14rem;
+    padding: 0.35rem;
+    border: 1px solid rgba(158, 100, 41, 0.25);
+    border-radius: 0.9rem;
+    background: var(--card-bg);
+    color: var(--text);
+    box-shadow: 0 12px 32px var(--shadow);
+}
+
+.landing-official-panel button {
+    width: 100%;
+    min-height: 2.5rem;
+    padding: 0.4rem 0.7rem;
+    border-radius: 0.55rem;
+    text-align: start;
+    font-size: 0.92rem;
+    font-weight: 600;
+}
+
+.landing-official-panel button:hover,
+.landing-official-panel [aria-expanded="true"] {
+    background: rgba(190, 129, 55, 0.15);
+}
+
+.landing-download-options {
+    padding-inline-start: 0.65rem;
+    list-style: none;
+}
+
+.landing-official-mobile .landing-official-panel {
+    top: auto;
+    bottom: calc(100% + 0.35rem);
+    inset-inline-end: auto;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(14rem, calc(100vw - 2rem));
+    max-height: 46dvh;
+    overflow: auto;
+}
+
+.landing-download-dialog {
+    width: min(27rem, calc(100% - 1.5rem));
+    max-height: calc(100dvh - 1.5rem);
+    margin: auto;
+    padding: clamp(1.1rem, 5vw, 1.75rem);
+    overflow: auto;
+    border: 1px solid rgba(158, 100, 41, 0.25);
+    border-radius: 1.2rem;
+    background: var(--card-bg);
+    color: var(--text);
+    box-shadow: 0 24px 72px rgba(11, 26, 48, 0.25);
+}
+
+.dark-mode .landing-download-dialog {
+    color-scheme: dark;
+}
+
+.landing-download-dialog::backdrop {
+    background: rgba(11, 26, 48, 0.63);
+}
+
+.landing-download-dialog-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+}
+
+.landing-download-dialog-heading h2 {
+    font-size: clamp(1.25rem, 5.5vw, 1.7rem);
+    font-weight: 800;
+    line-height: 1.25;
+}
+
+.landing-download-dialog-heading button {
+    flex-shrink: 0;
+    width: 2.5rem;
+    height: 2.5rem;
+    border-radius: 50%;
+    background: var(--secondary);
+    font-size: 1.5rem;
+    line-height: 1;
+}
+
+.landing-download-dialog fieldset,
+.landing-download-field {
+    display: grid;
+    min-width: 0;
+    gap: 0.85rem;
+}
+
+.landing-download-field {
+    gap: 0.35rem;
+    font-weight: 650;
+}
+
+.landing-download-field input {
+    width: 100%;
+    min-width: 0;
+    min-height: 2.75rem;
+    padding: 0.55rem 0.7rem;
+    border: 1px solid rgba(158, 100, 41, 0.35);
+    border-radius: 0.55rem;
+    background: var(--background);
+    font-weight: 400;
+}
+
+.landing-download-submit {
+    min-height: 2.75rem;
+    border-radius: 0.65rem;
+    background: #8a4c14;
+    color: #fff;
+    font-weight: 700;
+}
+
+.landing-download-submit:not(:disabled):hover {
+    background: #6b390c;
+}
+
+.landing-download-submit:disabled {
+    opacity: 0.65;
+}
+
+.landing-download-dialog :focus-visible,
+.landing-official :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.landing-download-feedback:not([data-state=""]) {
+    margin-top: 0.85rem;
+    font-size: 0.9rem;
+}
+
+.landing-download-feedback[data-state="error"],
+.landing-download-feedback[data-state="due"] {
+    color: #b81d24;
+}
+
+.dark-mode .landing-download-feedback:is([data-state="error"], [data-state="due"]) {
+    color: #fda4a9;
+}
+
+.landing-download-feedback strong {
+    display: block;
+    font-size: 2.4rem;
+    font-weight: 850;
+    line-height: 1.2;
+}
+
+.landing-download-dialog [hidden],
+.landing-official [hidden] {
+    display: none;
+}

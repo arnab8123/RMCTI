@@ -13,3 +13,4 @@ Pillow>=13.0,<14
 
 boto3>=1.35,<2
 openpyxl>=3.1,<4
+reportlab[shaping]>=4.4,<5

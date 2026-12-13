@@ -128,6 +128,8 @@ CREATE TABLE IF NOT EXISTS schedule_exceptions (
 CREATE TABLE student_classes (
  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, student_id BIGINT UNSIGNED NOT NULL, class_id BIGINT UNSIGNED NOT NULL,
  assigned_at DATETIME DEFAULT CURRENT_TIMESTAMP, status ENUM('active','inactive') NOT NULL DEFAULT 'active',
+ completed_at DATETIME NULL,
+ completed_fee_periods JSON NULL,
  UNIQUE KEY uq_student_class(student_id,class_id),
  FOREIGN KEY(student_id) REFERENCES students(id), FOREIGN KEY(class_id) REFERENCES classes(id)
 ) ENGINE=InnoDB;
@@ -237,6 +239,14 @@ CREATE TABLE IF NOT EXISTS complaints (
  INDEX idx_complaints_status(status),
  INDEX idx_complaints_class_id(class_id)
 );
+
+CREATE TABLE IF NOT EXISTS official_documents (
+ registration_number VARCHAR(80) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ document_type ENUM('result','registration_certificate','admit_card') NOT NULL,
+ mime_type VARCHAR(50) NOT NULL,
+ payload MEDIUMBLOB NOT NULL,
+ PRIMARY KEY(registration_number,document_type)
+) ENGINE=InnoDB;
 
 -- Performance indexes (included for fresh installations).
 CREATE INDEX idx_teacher_classes_teacher_status ON teacher_classes(teacher_id,status);

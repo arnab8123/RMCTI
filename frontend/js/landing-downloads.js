@@ -1,0 +1,189 @@
+(() => {
+    const dialog = document.getElementById('landingDownloadDialog');
+    const title = document.getElementById('landingDownloadTitle');
+    const form = document.getElementById('landingDownloadForm');
+    const fields = form.querySelector('fieldset');
+    const submit = document.getElementById('landingDownloadSubmit');
+    const feedback = document.getElementById('landingDownloadFeedback');
+    const due = document.getElementById('landingDownloadDue');
+    const message = document.getElementById('landingDownloadMessage');
+    let documentType;
+    let activeRequest;
+    let returnFocus;
+
+    function setDisclosure(button, content, open) {
+        button.setAttribute('aria-expanded', String(open));
+        content.hidden = !open;
+    }
+
+    function setFeedback(state = '', text = '') {
+        feedback.dataset.state = state;
+        due.hidden = state !== 'due';
+        message.textContent = text;
+    }
+
+    function setField(name, visible) {
+        const input = form.elements[name];
+        input.closest('.landing-download-field').hidden = !visible;
+        input.disabled = !visible;
+    }
+
+    function downloadFilename(response, documentType) {
+        const disposition = response.headers.get('Content-Disposition') || '';
+        const encoded = disposition.match(/(?:^|;)\s*filename\*=UTF-8''([^;]+)/i);
+        const plain = disposition.match(/(?:^|;)\s*filename=(?:"([^"]*)"|([^;]+))/i);
+        let filename = plain?.[1] || plain?.[2];
+        if (encoded) {
+            try {
+                filename = decodeURIComponent(encoded[1]);
+            } catch {
+                // Keep the regular filename when the extended value cannot be decoded.
+            }
+        }
+        const extensions = {
+            'application/pdf': '.pdf',
+            'image/jpeg': '.jpg',
+            'image/png': '.png',
+            'application/zip': '.zip',
+        };
+        const contentType = response.headers.get('Content-Type')?.split(';', 1)[0];
+        const defaultName = documentType.replaceAll('_', '-') + (extensions[contentType] || '');
+        return filename?.split(/[\\/]/).pop().trim() || defaultName;
+    }
+
+    function openDownload(option, officialButton) {
+        returnFocus = officialButton;
+        documentType = option.dataset.documentType;
+        const receipt = documentType === 'receipt';
+        const studentDocument = receipt || documentType === 'id_card';
+        title.textContent = `Download ${option.textContent.trim()}`;
+        form.reset();
+        setFeedback();
+        setField('registration_number', !studentDocument);
+        setField('student_id', studentDocument);
+        setField('password', studentDocument);
+        setField('month', receipt);
+        dialog.showModal();
+        form.elements[studentDocument ? 'student_id' : 'registration_number'].focus();
+    }
+
+    document.querySelectorAll('[data-official-menu]').forEach(menu => {
+        const officialButton = menu.querySelector('[data-official-toggle]');
+        const panel = menu.querySelector('[data-official-panel]');
+        const downloadButton = menu.querySelector('[data-download-toggle]');
+        const options = menu.querySelector('[data-download-options]');
+
+        function closeOfficial() {
+            setDisclosure(officialButton, panel, false);
+            setDisclosure(downloadButton, options, false);
+        }
+
+        officialButton.addEventListener('click', () => {
+            if (panel.hidden) setDisclosure(officialButton, panel, true);
+            else closeOfficial();
+        });
+        downloadButton.addEventListener('click', () => setDisclosure(downloadButton, options, options.hidden));
+        menu.addEventListener('focusout', event => {
+            if (event.relatedTarget && !menu.contains(event.relatedTarget)) closeOfficial();
+        });
+        document.addEventListener('click', event => {
+            if (!menu.contains(event.target)) closeOfficial();
+        });
+        menu.addEventListener('keydown', event => {
+            if (event.key !== 'Escape' || panel.hidden) return;
+            event.preventDefault();
+            if (!options.hidden) {
+                setDisclosure(downloadButton, options, false);
+                downloadButton.focus();
+            } else {
+                closeOfficial();
+                officialButton.focus();
+            }
+        });
+        options.addEventListener('click', event => {
+            const option = event.target.closest('[data-document-type]');
+            if (!option) return;
+            closeOfficial();
+            openDownload(option, officialButton);
+        });
+    });
+
+    document.getElementById('landingDownloadClose').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => {
+        activeRequest?.abort();
+        activeRequest = null;
+        fields.disabled = false;
+        submit.textContent = 'Download';
+        form.reset();
+        setFeedback();
+        if (returnFocus?.getClientRects().length) returnFocus.focus();
+    });
+
+    form.addEventListener('input', () => setFeedback());
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (activeRequest || !documentType) return;
+
+        const studentDocument = documentType === 'id_card' || documentType === 'receipt';
+        const endpoint = studentDocument ? 'student-documents' : 'official-documents';
+        const payload = {document_type: documentType};
+        if (studentDocument) {
+            payload.student_id = form.elements.student_id.value.trim();
+            payload.password = form.elements.password.value;
+            if (documentType === 'receipt') payload.month = form.elements.month.value;
+        } else {
+            payload.registration_number = form.elements.registration_number.value.trim();
+        }
+
+        const controller = new AbortController();
+        activeRequest = controller;
+        fields.disabled = true;
+        submit.textContent = 'Preparing download…';
+        setFeedback();
+
+        try {
+            const response = await fetch(`${LANDING_API}/public/${endpoint}/download`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(payload),
+                credentials: 'omit',
+                cache: 'no-store',
+                signal: controller.signal,
+            });
+            const contentType = response.headers.get('Content-Type') || '';
+            if (!response.ok || /application\/json|text\/html/i.test(contentType)) {
+                const error = await response.json().catch(() => ({}));
+                if (activeRequest !== controller) return;
+                if (documentType === 'receipt' && error.code === 'FEE_DUE') {
+                    setFeedback('due', error.message || 'The fee is due for this month.');
+                } else {
+                    setFeedback('error', error.message || 'Could not download the document. Please try again.');
+                }
+                return;
+            }
+
+            const blob = await response.blob();
+            if (activeRequest !== controller) return;
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = downloadFilename(response, documentType);
+            document.body.append(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            form.elements.password.value = '';
+            setFeedback('success', 'Your download has started.');
+        } catch {
+            if (activeRequest === controller) {
+                setFeedback('error', 'Could not download the document. Please try again.');
+            }
+        } finally {
+            if (activeRequest === controller) {
+                activeRequest = null;
+                fields.disabled = false;
+                submit.textContent = 'Download';
+            }
+        }
+    });
+})();

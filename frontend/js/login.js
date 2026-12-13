@@ -32,8 +32,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   form?.addEventListener('submit', async (event) => {
     event.preventDefault();
-    error.textContent = '';
     const button = form.querySelector('button[type="submit"]');
+    if (button.disabled) return;
+    error.textContent = '';
     button.disabled = true;
     try {
       const fd = new FormData(form);
@@ -58,7 +59,9 @@ document.addEventListener('DOMContentLoaded', () => {
           ? 'teacher/dashboard.html'
           : 'student/dashboard.html';
     } catch (err) {
-      error.textContent = err.message || 'Login failed';
+      error.textContent = err instanceof TypeError
+        ? 'Could not connect to RMCTI. Check your connection and try again.'
+        : err.message || 'Sign-in failed. Please try again.';
     } finally {
       button.disabled = false;
     }

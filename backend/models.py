@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy.dialects.mysql import MEDIUMBLOB
+from sqlalchemy.dialects.mysql import MEDIUMBLOB, VARCHAR
 from .database import db
 class User(db.Model):
     __tablename__="users"; id=db.Column(db.BigInteger,primary_key=True); username=db.Column(db.String(100),unique=True,nullable=False); password_hash=db.Column(db.String(255),nullable=False); role=db.Column(db.Enum("admin","teacher","student"),nullable=False); is_active=db.Column(db.Boolean,default=True,nullable=False); created_at=db.Column(db.DateTime,default=datetime.utcnow); updated_at=db.Column(db.DateTime,default=datetime.utcnow,onupdate=datetime.utcnow)
@@ -56,6 +56,9 @@ class ScheduleException(db.Model):
 
 class StudentClass(db.Model):
     __tablename__="student_classes"; id=db.Column(db.BigInteger,primary_key=True); student_id=db.Column(db.BigInteger,db.ForeignKey("students.id"),nullable=False); class_id=db.Column(db.BigInteger,db.ForeignKey("classes.id"),nullable=False); assigned_at=db.Column(db.DateTime,default=datetime.utcnow); status=db.Column(db.Enum("active","inactive"),default="active",nullable=False); __table_args__=(db.Index("idx_student_classes_class_status","class_id","status"),db.Index("idx_student_classes_student_status","student_id","status"))
+    completed_at = db.Column(db.DateTime, nullable=True)
+    completed_fee_periods = db.Column(db.JSON(none_as_null=True), nullable=True)
+
 class FeeStructure(db.Model):
     __tablename__="fee_structures"; id=db.Column(db.BigInteger,primary_key=True); class_id=db.Column(db.BigInteger,db.ForeignKey("classes.id"),nullable=False); monthly_fee=db.Column(db.Numeric(10,2),nullable=False); effective_from=db.Column(db.Date,nullable=False); effective_to=db.Column(db.Date); status=db.Column(db.Enum("active","inactive"),default="active",nullable=False); created_by=db.Column(db.BigInteger,db.ForeignKey("users.id")); created_at=db.Column(db.DateTime,default=datetime.utcnow); updated_at=db.Column(db.DateTime,default=datetime.utcnow,onupdate=datetime.utcnow)
 class FeePayment(db.Model):
@@ -169,3 +172,12 @@ class StudentSavedWork(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
     __table_args__ = (db.Index("idx_student_saved_work_student_updated", "student_id", "updated_at"),)
+
+
+class OfficialDocument(db.Model):
+    __tablename__ = "official_documents"
+
+    registration_number = db.Column(VARCHAR(80, charset="ascii", collation="ascii_bin"), primary_key=True)
+    document_type = db.Column(db.Enum("result", "registration_certificate", "admit_card"), primary_key=True)
+    mime_type = db.Column(db.String(50), nullable=False)
+    payload = db.Column(MEDIUMBLOB, nullable=False)

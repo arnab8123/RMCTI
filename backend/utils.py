@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 from decimal import Decimal
 from flask import jsonify
 from .database import db
-from .models import AuditLog,FeeStructure,StudentClass,TeacherClass,Class,Subject
+from .models import AuditLog,FeeStructure,TeacherClass
 import bcrypt,secrets
 DAYS=["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"]
 IST=ZoneInfo("Asia/Kolkata")
@@ -70,18 +70,3 @@ def latest_fee_structure(class_id,active_only=True):
     if active_only:
         q=q.filter(FeeStructure.status=="active")
     return q.order_by(FeeStructure.effective_from.desc(),FeeStructure.id.desc()).first()
-
-def applicable_fee(student_id,month):
-    m=month.replace(day=1)
-    rows=(FeeStructure.query
-          .join(StudentClass,StudentClass.class_id==FeeStructure.class_id)
-          .join(Class,Class.id==FeeStructure.class_id)
-          .filter(StudentClass.student_id==student_id,StudentClass.status=="active",Class.course_type=="paid",FeeStructure.status=="active",FeeStructure.effective_from<=m)
-          .filter((FeeStructure.effective_to.is_(None))|(FeeStructure.effective_to>=m))
-          .order_by(FeeStructure.class_id.asc(),FeeStructure.effective_from.desc(),FeeStructure.id.desc())
-          .all())
-    # Use the newest applicable structure for each class, then add fees across all classes.
-    per_class={}
-    for row in rows:
-        per_class.setdefault(row.class_id,row)
-    return sum((Decimal(str(x.monthly_fee)) for x in per_class.values()),Decimal("0.00"))

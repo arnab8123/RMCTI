@@ -177,7 +177,7 @@ const Page = (() => {
         <a class="dashboard-list-row" href="fee-payment.html?student=${encodeURIComponent(s.student_id)}">
           <div><b>${U.esc(s.name)}</b><small>${U.esc(s.student_id)} · ${U.esc(s.status)}</small></div>
           <strong>${U.money(s.amount)}</strong>
-        </a>`).join('') || '<div class="empty-card"><b>All caught up</b><span>No current-month fee balance is pending.</span></div>');
+        </a>`).join('') || '<div class="empty-card"><b>All caught up</b><span>No fee balances are pending.</span></div>');
 
       q('[data-today-classes]')?.addEventListener('click',async(e)=>{
         const btn=e.target.closest('[data-dashboard-class]'); if(!btn)return;
@@ -247,6 +247,16 @@ const Page = (() => {
     }
 
     if (role === 'student') {
+      const progress = q('[data-course-progress]');
+      if (progress) {
+        progress.innerHTML = (d.course_progress || []).map((course) => {
+          const completed = course.status === 'completed';
+          return `<li class="course-progress-message ${completed ? 'is-completed' : 'is-learning'}">` +
+            `<strong>${U.esc(d.student?.name)}</strong> ${completed ? 'had completed' : 'is learning'} ` +
+            `<strong>${U.esc(course.name)}</strong>.</li>`;
+        }).join('');
+        progress.hidden = !progress.childElementCount;
+      }
       const todaysClasses = Array.isArray(d.todays_classes) ? d.todays_classes : [];
       const homework = Array.isArray(d.upcoming_homework) ? d.upcoming_homework : [];
 
@@ -404,7 +414,7 @@ const Page = (() => {
 
     const load = async () => {
       students = await Api.get('/students', { q: search?.value || '', status: status?.value || '' });
-      fill(body, students.map((s) => `<tr><td>${U.esc(s.student_id)}</td><td>${U.esc(s.name)}</td><td>${U.esc((s.classes || []).map((c) => c.class_name).join(', ') || '—')}</td><td>${U.esc(s.phone || '—')}</td><td>${U.esc(s.parent?.name || '—')}</td><td>${U.esc(s.parent?.phone || '—')}</td><td><span class="badge ${s.current_month_status === 'PAID' ? 'paid' : s.current_month_status === 'DUE' ? 'due' : 'inactive'}">${U.esc(s.current_month_status || 'N/A')}</span></td><td><button class="btn success small" data-allot="${s.id}">＋ Allot Class</button> <button class="btn secondary small" data-attendance="${s.id}">See Attendance</button> <button class="btn secondary small" data-view="${s.id}">Full Details</button> <button class="btn secondary small" data-idcard="${s.id}">ID Card</button> <button class="btn warning small" data-edit="${s.id}">Edit</button> <button class="btn danger small" data-del="${s.id}">Delete</button></td></tr>`).join('') || tableEmpty(8));
+      fill(body, students.map((s) => `<tr><td>${U.esc(s.student_id)}</td><td>${U.esc(s.name)}</td><td>${U.esc((s.classes || []).map((c) => c.class_name).join(', ') || '—')}</td><td>${U.esc(s.phone || '—')}</td><td>${U.esc(s.parent?.name || '—')}</td><td>${U.esc(s.parent?.phone || '—')}</td><td><span class="badge ${({PAID:'paid', DUE:'due', PARTIAL:'partial'})[s.fee_status || s.current_month_status] || 'inactive'}">${U.esc(s.fee_status || s.current_month_status || 'N/A')}</span></td><td><button class="btn success small" data-allot="${s.id}">＋ Allot Class</button> <button class="btn secondary small" data-attendance="${s.id}">See Attendance</button> <button class="btn secondary small" data-view="${s.id}">Full Details</button> <button class="btn secondary small" data-idcard="${s.id}">ID Card</button> <button class="btn warning small" data-edit="${s.id}">Edit</button> <button class="btn danger small" data-del="${s.id}">Delete</button></td></tr>`).join('') || tableEmpty(8));
     };
 
     const openAllot = async (studentId) => {
@@ -761,8 +771,36 @@ const Page = (() => {
       if(!view)return;
       try{
         const c=await Api.get(`/classes/${view}`);
-        const m=U.modal(`${c.class_name} · Students`, `<div><div class="muted" style="margin-bottom:12px">${U.esc(c.batch)} · ${U.esc(c.subject)} · ${U.esc(c.student_count)} / ${U.esc(c.max_students)} students</div><div class="table"><table><thead><tr><th>Student ID</th><th>Name</th><th>Phone</th><th>Action</th></tr></thead><tbody data-class-students-body>${(c.students||[]).map(s=>`<tr><td>${U.esc(s.student_id)}</td><td>${U.esc(s.name)}</td><td>${U.esc(s.phone||'—')}</td><td><button class="btn danger small" data-remove-student-class="${s.id}">Remove</button></td></tr>`).join('')||tableEmpty(4,'No students are currently allotted.')}</tbody></table></div></div>`);
-        m.querySelector('[data-class-students-body]')?.addEventListener('click',async ev=>{const sid=ev.target.dataset.removeStudentClass;if(!sid)return;U.confirm('Remove student from course','This removes the active course assignment only; the student account and records are preserved.',async()=>{try{await Api.del(`/classes/${c.id}/students/${sid}`);m.remove();U.toast('Student removed from course');await load();}catch(e){U.toast(e.message,'error')}});});
+        const students = (c.students || []).map(s => `<tr>
+          <td>${U.esc(s.student_id)}</td><td>${U.esc(s.name)}</td><td>${U.esc(s.phone || '—')}</td>
+          <td><div class="right">
+            <button type="button" class="btn primary small" data-complete-student-class="${s.id}">Complete</button>
+            <button type="button" class="btn danger small" data-remove-student-class="${s.id}">Remove</button>
+          </div></td></tr>`).join('');
+        const m = U.modal(`${c.class_name} · Students`, `<div class="muted" style="margin-bottom:12px">
+          ${U.esc(c.batch)} · ${U.esc(c.subject)} · ${U.esc(c.student_count)} / ${U.esc(c.max_students)} students</div>
+          <div class="table"><table><thead><tr><th>Student ID</th><th>Name</th><th>Phone</th><th>Actions</th></tr></thead>
+          <tbody data-class-students-body>${students || tableEmpty(4, 'No students are currently allotted.')}</tbody></table></div>`);
+        m.querySelector('[data-class-students-body]').addEventListener('click', ev => {
+          const button = ev.target.closest('[data-complete-student-class], [data-remove-student-class]');
+          if (!button) return;
+          const completed = Boolean(button.dataset.completeStudentClass);
+          const sid = button.dataset.completeStudentClass || button.dataset.removeStudentClass;
+          U.confirm(
+            completed ? 'Mark course complete?' : 'Remove student from course?',
+            completed
+              ? 'This ends the active assignment and shows the course as completed on the student’s dashboard.'
+              : 'This ends the active assignment and preserves the student’s account and records.',
+            async () => {
+              const path = `/classes/${c.id}/students/${sid}`;
+              if (completed) await Api.post(`${path}/complete`, {});
+              else await Api.del(path);
+              m.remove();
+              U.toast(completed ? 'Course marked complete' : 'Student removed from course');
+              await load();
+            }
+          );
+        });
       }catch(e){U.toast(e.message||'Could not load course','error')}
     });
     await load();
@@ -1488,7 +1526,7 @@ const Page = (() => {
   }
 
   async function feePayment() {
-    const allStudents = await Api.get('/students', { status: 'active' });
+    let allStudents = await Api.get('/students', { status: 'active' });
     const studentSelect = q('[data-student]');
     const search = q('[data-student-search]');
     const filter = q('[data-fee-filter]');
@@ -1522,15 +1560,15 @@ const Page = (() => {
       const students = allStudents.filter((s) => {
         const text = [s.student_id, s.name, s.phone, s.parent?.name, s.parent?.phone].filter(Boolean).join(' ').toLowerCase();
         const matchesSearch = !term || text.includes(term);
-        const status = String(s.current_month_status || '').toUpperCase();
-        const matchesFilter = mode === 'all' || (mode === 'due' && (status === 'DUE' || status === 'PARTIAL')) || (mode === 'paid' && status === 'PAID');
+        const status = s.fee_status || s.current_month_status;
+        const matchesFilter = mode === 'all' || (mode === 'due' && (status === 'DUE' || status === 'PARTIAL')) || (mode === 'paid' && s.current_month_status === 'PAID');
         return matchesSearch && matchesFilter;
       });
       const previous = studentSelect?.value;
-      fill(studentSelect, students.map((st) => `<option value="${st.id}">${U.esc(st.student_id)} · ${U.esc(st.name)} · ${U.esc(st.current_month_status || 'N/A')}</option>`).join('') || '<option value="">No students found</option>');
+      fill(studentSelect, students.map((st) => `<option value="${st.id}">${U.esc(st.student_id)} · ${U.esc(st.name)} · ${U.esc(st.fee_status || st.current_month_status || 'N/A')}</option>`).join('') || '<option value="">No students found</option>');
       if (students.some((st) => String(st.id) === String(previous))) studentSelect.value = previous;
       else if (students.length) studentSelect.value = String(students[0].id);
-      load();
+      return load();
     };
 
     const load = async () => {
@@ -1579,8 +1617,9 @@ const Page = (() => {
         const btn=e.currentTarget.querySelector('button[type="submit"]') || e.currentTarget.querySelector('button'); if(btn) btn.disabled=true;
         const r = await Api.post('/fees/payment', body);
         U.toast('Fee payment recorded');
-        const receiptModal=await showReceipt(r.receipt,false);
-        await load();
+        await showReceipt(r.receipt,false);
+        allStudents = await Api.get('/students', { status: 'active' });
+        await Promise.all([renderStudents(), feeSummary()]);
       } catch (x) { U.toast(x.message, 'error'); }
       finally { const btn=e.currentTarget.querySelector('button[type="submit"]') || e.currentTarget.querySelector('button'); if(btn)btn.disabled=false; }
     });
