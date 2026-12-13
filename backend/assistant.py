@@ -169,9 +169,11 @@ SAFETY
 # --------------------------------------------------------------------------
 def history_to_contents(history, message):
     msgs = []
-    for item in (history or [])[-20:]:
+    # Recent context is enough for follow-ups; large transcript dumps inflate
+    # every Gemini request and slow down tool-heavy chats.
+    for item in (history or [])[-8:]:
         role = str(item.get("role") or "").lower()
-        text = str(item.get("content") or item.get("text") or "").strip()[:4000]
+        text = str(item.get("content") or item.get("text") or "").strip()[:2000]
         if role in ("user", "assistant") and text:
             role = "user" if role == "user" else "model"
             if msgs and msgs[-1]["role"] == role:
@@ -378,14 +380,14 @@ def assistant_status():
             "confirm_risky": _cfg("AI_CONFIRM_RISKY", "1").lower() not in ("0", "false", "no", "off")}
 
 
-def _local_assistant(ctx, message):
+def _local_assistant(ctx, message, *, local_mode=True):
     """Keep common, read-only admin lookups useful without a Gemini key."""
     text = M.norm(message)
     if any(re.search(r"\b" + re.escape(term) + r"\b", text) for term in ("hello", "hi", "hey", "help")) or "what can you do" in text:
-        return {"reply": "Gemini is not configured, so I’m in local lookup mode. Try **all students**, **all teachers**, **fee due**, **today’s classes**, **attendance summary**, or **dashboard summary**.", "steps": [], "pending": [], "cards": []}
+        return {"reply": "I can help with RMCTI students, teachers, fees, schedules, attendance, and courses.", "steps": [], "pending": [], "cards": []}
 
     tool_name, args = None, {}
-    if "student" in text:
+    if "student" in text and not any(term in text for term in ("fee", "fees", "due", "dues", "paid", "unpaid", "outstanding")):
         tool_name = "find_students"
         if not any(term in text for term in ("all", "list", "every", "how many", "count")):
             query = re.sub(r"\b(show|find|search|student|students|details|for|about|who is|me)\b", " ", text)
@@ -409,6 +411,8 @@ def _local_assistant(ctx, message):
         tool_name = "find_courses"
 
     if not tool_name:
+        if not local_mode:
+            return None
         return {"reply": "I’m in local lookup mode because Gemini is not configured. I can look up students, teachers, fees, today’s classes, attendance, courses, or dashboard totals. Add a Gemini API key on the server for free-form requests and changes.", "steps": [], "pending": [], "cards": []}
 
     state = {"pending": [], "cards": [], "steps": [], "secret": "", "confirm_risky": True}
@@ -442,13 +446,49 @@ def _local_assistant(ctx, message):
     return {"reply": reply, "steps": state["steps"], "pending": [], "cards": state["cards"]}
 
 
+def _fast_read_only(ctx, message):
+    """Route unambiguous, read-only requests without an extra Gemini round trip."""
+    text = M.norm(message)
+    if any(re.search(r"\b" + term + r"\b", text) for term in
+           ("register", "create", "add", "update", "delete", "remove", "collect", "assign", "reschedule", "change", "reset", "waive", "discount", "mark paid", "pay")):
+        return None
+    read_terms = ("all", "list", "show", "find", "search", "how many", "count", "details", "status", "due", "dues", "unpaid", "paid", "attendance", "summary", "overview", "today", "who", "phone", "id")
+    if not any(term in text for term in read_terms):
+        return None
+    if "student" in text or "teacher" in text:
+        pass
+    elif any(term in text for term in ("fee", "fees", "due", "unpaid", "outstanding", "pending")):
+        pass
+    elif "attendance" in text or "attendence" in text:
+        pass
+    elif "today" in text and any(term in text for term in ("class", "schedule", "routine")):
+        pass
+    elif any(term in text for term in ("dashboard", "overview", "summary", "monthly collection")):
+        pass
+    elif any(term in text for term in ("class", "course")):
+        pass
+    else:
+        return None
+    return _local_assistant(ctx, message, local_mode=False)
+
+
+def _is_greeting(message):
+    text = re.sub(r"[^a-z ]", " ", M.norm(message)).strip()
+    return text in {"hi", "hello", "hey", "good morning", "good afternoon", "good evening", "good night"}
+
+
 def assistant_chat(message, history, user):
     from flask import current_app
     message = str(message or "").strip()[:4000]
     if not message:
         return {"reply": "What would you like to do?", "steps": [], "pending": [], "cards": []}
+    if _is_greeting(message):
+        return {"reply": "Hello! How can I help you manage RMCTI today?", "steps": [], "pending": [], "cards": []}
     try:
         ctx = _context(user)
+        quick = _fast_read_only(ctx, message)
+        if quick is not None:
+            return quick
         if not _cfg("GEMINI_API_KEY"):
             return _local_assistant(ctx, message)
         return run_agent(ctx, message, history, current_app.config["SECRET_KEY"],
