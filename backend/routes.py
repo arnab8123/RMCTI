@@ -1,6 +1,6 @@
 from flask import Blueprint,request,current_app
 from flask_jwt_extended import create_access_token,jwt_required,get_jwt,set_access_cookies,unset_jwt_cookies
-from sqlalchemy import or_, func, select
+from sqlalchemy import and_, case, or_, func, select
 from sqlalchemy.orm import joinedload, load_only
 from sqlalchemy.exc import IntegrityError
 from datetime import date,datetime,timedelta,time,timezone
@@ -114,15 +114,26 @@ def _classwork_attachment_mime(filename):
         ".mp4":"video/mp4", ".webm":"video/webm",
     }.get(ext)
 
-def user_profile(u):
+def user_profile(u, profile=None):
     x={"id":u.id,"username":u.username,"role":u.role}
     if u.role=="admin":
         a=Admin.query.filter_by(user_id=u.id).first(); x["name"]=a.name if a else u.username
     elif u.role=="teacher":
-        t=Teacher.query.filter_by(user_id=u.id).first(); x.update({"name":t.name,"teacher_id":t.teacher_id} if t else {})
+        t=profile if profile is not None else Teacher.query.filter_by(user_id=u.id).first()
+        x.update({"name":t.name,"teacher_id":t.teacher_id} if t else {})
     else:
-        s=Student.query.filter_by(user_id=u.id).first(); x.update({"name":s.name,"student_id":s.student_id} if s else {})
+        s=profile if profile is not None else Student.query.filter_by(user_id=u.id).first()
+        x.update({"name":s.name,"student_id":s.student_id} if s else {})
     return x
+
+
+def _dashboard_response(data, profile=None):
+    if request.args.get("include_session") == "1":
+        data["session_user"] = user_profile(current_user(), profile)
+    response, status = ok(data)
+    response.cache_control.private = True
+    response.cache_control.no_store = True
+    return response, status
 
 def _enquiry_row(e):
     return {
@@ -138,10 +149,13 @@ def _enquiry_row(e):
 
 
 def _save_enquiry():
-    b = request.get_json(silent=True) or {}
-    name = str(b.get("name", "")).strip()
-    phone = str(b.get("phone", "")).strip()
-    message = str(b.get("message", "")).strip()
+    b = request.get_json(silent=True)
+    if not isinstance(b, dict):
+        return err("Enter your name, phone number, and message")
+    name, phone, message = (b.get(field) for field in ("name", "phone", "message"))
+    if not all(isinstance(value, str) for value in (name, phone, message)):
+        return err("Enter your name, phone number, and message")
+    name, phone, message = (value.strip() for value in (name, phone, message))
 
     if not name:
         return err("Name is required")
@@ -249,9 +263,13 @@ def update_enquiry(id):
 @api.post("/auth/login")
 @_request_limit("5 per minute")
 def login():
-    b=request.get_json(silent=True) or {}
-    username=str(b.get("username","")).strip()
-    password=str(b.get("password",""))
+    b=request.get_json(silent=True)
+    if not isinstance(b, dict) or not all(isinstance(b.get(field), str) for field in ("username", "password")):
+        return err("Enter your username and password")
+    username=b["username"].strip()
+    password=b["password"]
+    if not username or not password:
+        return err("Enter your username and password")
     u=User.query.filter_by(username=username).first()
     if not u or not u.is_active or not cp(password,u.password_hash):
         return err("Invalid username or password",401)
@@ -297,16 +315,22 @@ def notifications():
     if u.role=="admin":
         # The admin dashboard only uses complaint/enquiry notification markers.
         # Do not rebuild the entire fee-balance dataset every 60 seconds.
-        latest_complaint=Complaint.query.order_by(Complaint.created_at.desc(),Complaint.id.desc()).first()
+        latest_complaint, unresolved = db.session.query(
+            func.max(Complaint.created_at),
+            func.count(case((Complaint.status != "resolved", 1))),
+        ).one()
         out["complaints"]={
-            "latest":iso_ist(latest_complaint.created_at) if latest_complaint else None,
-            "count":Complaint.query.filter(Complaint.status!="resolved").count()
+            "latest":iso_ist(latest_complaint),
+            "count":unresolved
         }
         try:
-            latest_enquiry=Enquiry.query.order_by(Enquiry.created_at.desc(),Enquiry.id.desc()).first()
+            latest_enquiry, unread = db.session.query(
+                func.max(Enquiry.created_at),
+                func.count(case((Enquiry.status == "new", 1))),
+            ).one()
             out["enquiries"]={
-                "latest":iso_ist(latest_enquiry.created_at) if latest_enquiry else None,
-                "count":Enquiry.query.filter_by(status="new").count()
+                "latest":iso_ist(latest_enquiry),
+                "count":unread
             }
         except Exception:
             db.session.rollback();out["enquiries"]={"latest":None,"count":0}
@@ -394,28 +418,29 @@ def subject_obj(id):
 
 
 def _student_classes_bulk(student_ids):
-    """Load all student->class->teacher data for a collection in a few queries."""
+    """Load the active schedule rows for all requested students in one query."""
     if not student_ids:
         return {}
-    sc_rows=StudentClass.query.filter(StudentClass.student_id.in_(student_ids),StudentClass.status=="active").all()
-    class_ids={x.class_id for x in sc_rows}
-    classes={c.id:c for c in Class.query.filter(Class.id.in_(class_ids)).all()} if class_ids else {}
-    subject_ids={c.subject_id for c in classes.values()}
-    subjects={x.id:x for x in Subject.query.filter(Subject.id.in_(subject_ids)).all()} if subject_ids else {}
-    tc_rows=TeacherClass.query.filter(TeacherClass.class_id.in_(class_ids),TeacherClass.status=="active").all() if class_ids else []
-    teacher_ids={x.teacher_id for x in tc_rows}
-    teachers={x.id:x for x in Teacher.query.filter(Teacher.id.in_(teacher_ids)).all()} if teacher_ids else {}
-    tc_by_class={}
-    for tc in tc_rows: tc_by_class.setdefault(tc.class_id,[]).append(tc)
-    out={sid:[] for sid in student_ids}
-    for sc in sc_rows:
-        c=classes.get(sc.class_id)
-        if not c: continue
-        sub=subjects.get(c.subject_id)
-        for tc in tc_by_class.get(sc.class_id,[]):
-            t=teachers.get(tc.teacher_id)
-            out[sc.student_id].append({"class_id":c.id,"class_name":c.class_name,"batch":c.batch,"subject":sub.name if sub else "","teacher_id":t.teacher_id if t else None,"teacher_name":t.name if t else None,"day":DAYS[tc.day_of_week],"day_of_week":tc.day_of_week,"start_time":tc.start_time.strftime("%H:%M"),"end_time":tc.end_time.strftime("%H:%M"),"room":c.room})
-    return out
+    rows = (db.session.query(StudentClass.student_id, Class, Subject.name, TeacherClass,
+                             Teacher.teacher_id, Teacher.name)
+        .select_from(StudentClass)
+        .join(Class, Class.id == StudentClass.class_id)
+        .join(TeacherClass, TeacherClass.class_id == Class.id)
+        .outerjoin(Subject, Subject.id == Class.subject_id)
+        .outerjoin(Teacher, Teacher.id == TeacherClass.teacher_id)
+        .filter(StudentClass.student_id.in_(student_ids), StudentClass.status == "active",
+                TeacherClass.status == "active")
+        .order_by(StudentClass.id, TeacherClass.id))
+    schedules = {student_id: [] for student_id in student_ids}
+    for student_id, course, subject, allocation, teacher_id, teacher_name in rows:
+        schedules[student_id].append({
+            "class_id": course.id, "class_name": course.class_name, "batch": course.batch,
+            "subject": subject or "", "teacher_id": teacher_id, "teacher_name": teacher_name,
+            "day": DAYS[allocation.day_of_week], "day_of_week": allocation.day_of_week,
+            "start_time": allocation.start_time.strftime("%H:%M"),
+            "end_time": allocation.end_time.strftime("%H:%M"), "room": course.room,
+        })
+    return schedules
 
 
 def _student_objs_bulk(students, private=True, include_fee_status=False):
@@ -423,12 +448,12 @@ def _student_objs_bulk(students, private=True, include_fee_status=False):
     if not students: return []
     ids=[s.id for s in students]
     classes_by_student=_student_classes_bulk(ids)
-    parent_ids={s.parent_id for s in students if s.parent_id}
+    parent_ids={s.parent_id for s in students if s.parent_id} if private else set()
     parents={x.id:x for x in Parent.query.filter(Parent.id.in_(parent_ids)).all()} if parent_ids else {}
     # Only the admin student list needs the fee-status badge. Student
     # dashboards/profiles already calculate fees in their dedicated endpoints;
     # doing the full historical fee engine here as well was duplicate work.
-    month=today_ist().replace(day=1)
+    month=today_ist().replace(day=1) if include_fee_status else None
     balance_by_student=_fee_month_balances_bulk(ids) if include_fee_status else {}
     out=[]
     for s in students:
@@ -437,7 +462,7 @@ def _student_objs_bulk(students, private=True, include_fee_status=False):
             # Use the already-computed bulk fee result for this row.
             balance_rows=balance_by_student.get(s.id, [])
             current_row=next((x for x in balance_rows if x["month"]==month),None)
-        x={"id":s.id,"student_id":s.student_id,"name":s.name,"photo":s.photo,"gender":s.gender,"dob":s.dob.isoformat() if s.dob else None,"phone":s.phone,"aadhaar_number":s.aadhaar_number,"school_name":s.school_name,"admission_date":s.admission_date.isoformat() if s.admission_date else None,"status":s.status,"classes":classes_by_student.get(s.id,[])}
+        x={"id":s.id,"student_id":s.student_id,"name":s.name,"photo":s.photo,"gender":s.gender,"dob":s.dob.isoformat() if s.dob else None,"phone":s.phone,"school_name":s.school_name,"admission_date":s.admission_date.isoformat() if s.admission_date else None,"status":s.status,"classes":classes_by_student.get(s.id,[])}
         if include_fee_status:
             x["current_month_status"] = current_row["status"] if current_row else "N/A"
             open_rows = [row for row in balance_rows if row["balance"] > 0]
@@ -446,6 +471,7 @@ def _student_objs_bulk(students, private=True, include_fee_status=False):
             else:
                 x["fee_status"] = "PAID" if any(row["status"] == "PAID" for row in balance_rows) else "N/A"
         if private:
+            x["aadhaar_number"]=s.aadhaar_number
             x["address"]=s.address
             x["parent"]={"name":p.name,"relationship":p.relationship,"phone":p.phone,"email":p.email,"address":p.address} if p else None
         out.append(x)
@@ -521,24 +547,15 @@ def _effective_class_schedule_bulk(classes, start_date, days=7):
 
     overrides = (ScheduleException.query
         .filter(ScheduleException.class_id.in_(class_ids),
-                ScheduleException.week_start.in_(week_starts))
-        .all())
-
-    cross = (ScheduleException.query
-        .filter(ScheduleException.class_id.in_(class_ids),
-                ScheduleException.kind == "reschedule",
-                ScheduleException.target_date >= start_date,
-                ScheduleException.target_date < end_date)
-        .all())
-
+                or_(ScheduleException.week_start.in_(week_starts),
+                    and_(ScheduleException.kind == "reschedule",
+                         ScheduleException.target_date >= start_date,
+                         ScheduleException.target_date < end_date)))
+        .order_by(ScheduleException.id).all())
     by_class = {cid: [] for cid in class_ids}
-    seen = set()
-    for ex in overrides:
-        by_class.setdefault(ex.class_id, []).append(ex)
-        seen.add(ex.id)
-    for ex in cross:
-        if ex.id not in seen:
-            by_class.setdefault(ex.class_id, []).append(ex)
+    # Prefer overrides recorded for the requested weeks to incoming reschedules.
+    for ex in sorted(overrides, key=lambda item: item.week_start not in week_starts):
+        by_class[ex.class_id].append(ex)
 
     allocations = (TeacherClass.query
         .filter(TeacherClass.class_id.in_(class_ids),
@@ -550,7 +567,6 @@ def _effective_class_schedule_bulk(classes, start_date, days=7):
         alloc_by_class.setdefault(tc.class_id, []).append(tc)
         teacher_ids.add(tc.teacher_id)
 
-    teacher_ids.update(ex.teacher_id for ex in cross if ex.teacher_id)
     teacher_ids.update(ex.teacher_id for ex in overrides if ex.teacher_id)
     teachers = ({t.id: t for t in Teacher.query.filter(Teacher.id.in_(teacher_ids)).all()}
                 if teacher_ids else {})
@@ -1160,7 +1176,7 @@ def admin_dashboard():
     unresolved_complaints = Complaint.query.filter(Complaint.status != "resolved").count()
     new_enquiries = Enquiry.query.filter_by(status="new").count()
 
-    return ok({
+    return _dashboard_response({
         "total_students": total_students,
         "total_teachers": total_teachers,
         "total_classes": total_classes,
@@ -3151,28 +3167,35 @@ def pay_fee():
 @api.get("/receipts")
 @roles("admin")
 def receipts():
-    q=request.args.get("q","").strip().lower()
-    query=Receipt.query.join(FeePayment,FeePayment.id==Receipt.fee_payment_id).join(Student,Student.id==FeePayment.student_id)
+    q = request.args.get("q", "").strip().lower()
+    query = (db.session.query(Receipt, FeePayment, Student.name, Student.student_id)
+        .select_from(Receipt)
+        .join(FeePayment, FeePayment.id == Receipt.fee_payment_id)
+        .join(Student, Student.id == FeePayment.student_id))
     if q:
-        term=f"%{q}%"
-        query=query.filter(or_(Receipt.receipt_number.ilike(term),Student.student_id.ilike(term),Student.name.ilike(term)))
-    rows=query.order_by(Receipt.generated_at.desc()).limit(_bounded_limit(100,500)).all();payment_ids={r.fee_payment_id for r in rows}
-    payments={p.id:p for p in FeePayment.query.filter(FeePayment.id.in_(payment_ids or [-1])).all()}
-    student_ids={p.student_id for p in payments.values()};students={s.id:s for s in Student.query.filter(Student.id.in_(student_ids or [-1])).all()}
-    out=[]
-    for r in rows:
-        p=payments.get(r.fee_payment_id);st=students.get(p.student_id) if p else None
-        if not p or not st:continue
-        if q and q not in f"{r.receipt_number} {st.student_id} {st.name}".lower():continue
-        month_balance = next((x for x in _fee_month_balances(p.student_id) if x["month"] == p.fee_month.replace(day=1)), None)
-        gross_due = month_balance["due"] if month_balance else Decimal("0.00")
-        out.append({"id":r.id,"receipt_number":r.receipt_number,"student_name":st.name,"student_id":st.student_id,
-                    "month":p.fee_month.strftime("%B %Y"),"amount":float(p.amount),
-                    "discount":float(p.discount_amount or 0),"gross_due":float(gross_due),
-                    "net_due":float(max(Decimal("0.00"),gross_due-Decimal(str(p.discount_amount or 0)))),
-                    "total_adjustment":float(p.amount+(p.discount_amount or 0)),
-                    "method":p.payment_method,"generated_at":iso_ist(r.generated_at)})
+        query = query.filter(or_(Receipt.receipt_number.icontains(q, autoescape=True),
+                                 Student.student_id.icontains(q, autoescape=True),
+                                 Student.name.icontains(q, autoescape=True)))
+    rows = query.order_by(Receipt.generated_at.desc(), Receipt.id.desc()).limit(_bounded_limit(100, 500)).all()
+    if q:
+        rows = [row for row in rows if q in f"{row[0].receipt_number} {row[3]} {row[2]}".lower()]
+    balances = _fee_month_balances_bulk({payment.student_id for _, payment, _, _ in rows})
+    due_by_month = {sid: {row["month"]: row["due"] for row in monthly}
+                    for sid, monthly in balances.items()}
+    out = []
+    for receipt, payment, name, student_code in rows:
+        gross_due = due_by_month.get(payment.student_id, {}).get(payment.fee_month.replace(day=1), Decimal("0.00"))
+        discount = payment.discount_amount or Decimal("0.00")
+        out.append({
+            "id": receipt.id, "receipt_number": receipt.receipt_number, "student_name": name,
+            "student_id": student_code, "month": payment.fee_month.strftime("%B %Y"),
+            "amount": float(payment.amount), "discount": float(discount), "gross_due": float(gross_due),
+            "net_due": float(max(Decimal("0.00"), gross_due - discount)),
+            "total_adjustment": float(payment.amount + discount), "method": payment.payment_method,
+            "generated_at": iso_ist(receipt.generated_at),
+        })
     return ok(out)
+
 @api.get("/receipts/<int:id>")
 @roles("admin")
 def receipt(id):
@@ -3326,7 +3349,10 @@ def _teacher_current_schedule(t, class_id, now=None):
 @api.get("/teacher/dashboard")
 @roles("teacher")
 def teacher_dashboard():
-    t=teacher_for_user();alloc=TeacherClass.query.filter_by(teacher_id=t.id,status="active").all()
+    t=teacher_for_user()
+    if t is None:
+        return err("Your teacher profile could not be found. Contact the institute.", 404)
+    alloc=TeacherClass.query.filter_by(teacher_id=t.id,status="active").all()
     class_ids={a.class_id for a in alloc}
     # Include one-time extra classes assigned to this teacher.
     today=datetime.now(ZoneInfo("Asia/Kolkata")).date()
@@ -3360,11 +3386,11 @@ def teacher_dashboard():
         return out
 
     recent=Classwork.query.filter_by(teacher_id=t.id).order_by(Classwork.work_date.desc(),Classwork.id.desc()).limit(5).all()
-    return ok({"teacher":teacher_obj(t),"total_students":len(ids),"total_classes":len(class_ids),
+    return _dashboard_response({"teacher":teacher_obj(t),"total_students":len(ids),"total_classes":len(class_ids),
                "todays_classes":sorted(unique_sessions(todays),key=lambda x:x["start_time"]),
                "upcoming_classes":sorted(unique_sessions(upcoming),key=lambda x:(x.get("date",""),x["start_time"]))[:10],
                "pending_homework":Homework.query.filter_by(teacher_id=t.id).filter(Homework.due_date>=today).count(),
-               "recent_classwork":_classwork_objs_bulk(recent)})
+               "recent_classwork":_classwork_objs_bulk(recent)}, t)
 @api.get("/teacher/students")
 @roles("teacher")
 def teacher_students():
@@ -3878,23 +3904,31 @@ def del_classwork(id):
 @api.get("/student/dashboard")
 @roles("student")
 def student_dashboard():
-    s=student_for_user();x=student_obj(s,private=False);now=datetime.now(ZoneInfo("Asia/Kolkata"));today=now.date();month=today.replace(day=1)
+    s=student_for_user()
+    if s is None:
+        return err("Your student profile could not be found. Contact the institute.", 404)
+    x=student_obj(s,private=False)
+    now=datetime.now(ZoneInfo("Asia/Kolkata"))
+    today=now.date()
+    month=today.replace(day=1)
     course_progress = (
-        db.session.query(Class.class_name, StudentClass.status)
+        db.session.query(Class, StudentClass.status)
         .join(StudentClass, StudentClass.class_id == Class.id)
-        .filter(StudentClass.student_id == s.id, Class.status == "active",
-                or_(StudentClass.status == "active", StudentClass.completed_at.is_not(None)))
+        .filter(StudentClass.student_id == s.id,
+                or_(and_(StudentClass.status == "active", Class.status == "active"),
+                    and_(StudentClass.status == "inactive", StudentClass.completed_at.is_not(None))))
         .order_by(Class.class_name, Class.id).all()
     )
-    class_ids=[c["class_id"] for c in x["classes"]]
-    hw=[homework_obj(h) for h in Homework.query.filter(Homework.class_id.in_(class_ids or [-1]),Homework.due_date>=today).order_by(Homework.due_date).limit(5).all()]
+    classes={course.id:course for course,status in course_progress if status=="active"}
+    hw=_homework_objs_bulk(Homework.query.filter(Homework.class_id.in_(classes),
+        Homework.due_date>=today).order_by(Homework.due_date, Homework.id).limit(5)) if classes else []
     balances=_fee_month_balances(s.id)
     fee = next((item["base"] for item in balances if item["month"] == month), Decimal("0.00"))
     total_due=sum((x["balance"] for x in balances),Decimal("0.00"))
     base_due=sum((max(Decimal("0.00"),x["base"]-x["paid"]) for x in balances),Decimal("0.00"))
     fine_due=max(Decimal("0.00"),total_due-base_due)
-    classes={c.id:c for c in Class.query.filter(Class.id.in_(class_ids or [-1]),Class.status=="active").all()}
-    subjects={x.id:x for x in Subject.query.filter(Subject.id.in_({c.subject_id for c in classes.values()} or {-1})).all()}
+    subject_ids={c.subject_id for c in classes.values()}
+    subjects={subject.id:subject for subject in Subject.query.filter(Subject.id.in_(subject_ids))} if subject_ids else {}
     todays=[]
     candidates=[]
     schedules_by_class = _effective_class_schedule_bulk(classes.values(), today, 8)
@@ -3916,12 +3950,12 @@ def student_dashboard():
                    "day":DAYS[row["day_of_week"]],"date":row["date"],"start_time":row["start_time"],"end_time":row["end_time"],
                    "teacher_name":row["teacher_name"],"kind":row["kind"]}
     fee_status="PAID" if total_due<=0 else ("PARTIAL" if any(x["paid"]>0 for x in balances if x["balance"]>0) else "DUE")
-    return ok({"student":x,"todays_classes":sorted(todays,key=lambda z:z["start_time"]),
-               "course_progress":[{"name":name,"status":"learning" if status=="active" else "completed"}
-                                  for name,status in course_progress],
+    return _dashboard_response({"student":x,"todays_classes":sorted(todays,key=lambda z:z["start_time"]),
+               "course_progress":[{"name":course.class_name,"status":"learning" if status=="active" else "completed"}
+                                  for course,status in course_progress],
                "upcoming_homework":hw,"current_fee":{"amount":float(total_due),"base_due":float(base_due),"fine_due":float(fine_due),"status":fee_status,"monthly_fee":float(fee)},
                "total_fee_due":float(total_due),"total_fee_base_due":float(base_due),"total_fee_fine_due":float(fine_due),
-               "next_class":next_item})
+               "next_class":next_item}, s)
 @api.get("/student/routine")
 @roles("student")
 def student_routine():

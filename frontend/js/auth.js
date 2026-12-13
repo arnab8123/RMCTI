@@ -3,29 +3,45 @@ const Notifications = { refresh: async () => {} };
 const Auth = {
   async role(role) {
     try {
-      const user = await Api.get('/auth/me');
-      if (user.role !== role) {
+      return this.bindRole(role, await Api.get('/auth/me'));
+    } catch (error) {
+      if (error.status === 401 || error.status === 403) {
         location.href = '../login.html';
         return null;
       }
-      sessionStorage.setItem('user', JSON.stringify(user));
-      document.querySelectorAll('[data-user]').forEach((el) => { el.textContent = user.name || user.username || ''; });
-      document.querySelectorAll('[data-admin-name]').forEach((el) => { el.textContent = user.name || user.username || 'Admin'; });
+      throw error;
+    }
+  },
 
-      const logout = document.querySelector('[data-logout]');
-      if (logout) {
-        logout.type = 'button';
-        logout.addEventListener('click', async (event) => {
-          event.preventDefault(); event.stopPropagation();
-          try { await Api.post('/auth/logout', {}); } catch (_) {}
+  bindRole(role, user) {
+    if (!user || user.role !== role) {
+      location.href = '../login.html';
+      return null;
+    }
+    sessionStorage.setItem('user', JSON.stringify(user));
+    document.querySelectorAll('[data-user]').forEach((el) => { el.textContent = user.name || user.username || ''; });
+    document.querySelectorAll('[data-admin-name]').forEach((el) => { el.textContent = user.name || user.username || 'Admin'; });
+
+    const logout = document.querySelector('[data-logout]');
+    if (logout && !logout.dataset.rmctiLogoutBound) {
+      logout.dataset.rmctiLogoutBound = '1';
+      logout.type = 'button';
+      logout.addEventListener('click', async (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        logout.disabled = true;
+        try {
+          await Api.post('/auth/logout', {});
           sessionStorage.clear();
           localStorage.removeItem('rmcti_user');
           location.href = '../login.html';
-        }, { once: true });
-      }
-
-      // Shared sidebar behavior is initialized by app.js after page authentication.
-      return user;
-    } catch (error) { console.error(error); location.href = '../login.html'; return null; }
+        } catch (error) {
+          if (error.status !== 401) U.toast('Could not sign out. Please try again.', 'error');
+        } finally {
+          logout.disabled = false;
+        }
+      });
+    }
+    return user;
   }
 };

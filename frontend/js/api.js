@@ -13,15 +13,22 @@ const Api = {
     if(!["GET","HEAD","OPTIONS"].includes(method))Object.assign(h,this.csrfHeaders());
     const r = await fetch(API + path, {...opt, credentials:"include", headers:h});
     let d = {};
-    try { d = await r.json(); } catch {}
+    try {
+      if (r.status !== 204) d = await r.json();
+    } catch {
+      if (r.ok) throw Object.assign(new Error("The service is temporarily unavailable. Please try again."), {status:502});
+    }
     const signingIn = path === '/auth/login' && method === 'POST';
     if (r.status === 401 && !signingIn) {
       sessionStorage.clear(); localStorage.removeItem("rmcti_user");
       location.href = "../login.html";
-      throw Error("Session expired");
+      throw Object.assign(new Error("Session expired"), {status:r.status});
     }
     if (r.status === 429 && signingIn) throw Error('Too many sign-in attempts. Please wait a minute and try again.');
-    if (!r.ok || d.success === false) throw Error(d.message || "Request failed");
+    if (!r.ok || d.success === false) {
+      const message = d.message || (r.status >= 500 ? "The service is temporarily unavailable. Please try again." : "Request failed");
+      throw Object.assign(new Error(message), {status:r.status});
+    }
     return d.data;
   },
   get(p, q = {}) {

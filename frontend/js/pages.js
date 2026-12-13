@@ -70,10 +70,12 @@ const Page = (() => {
         dot.setAttribute('aria-label',`New ${type}`);
         box.appendChild(dot);
       } else if(!shouldShow && dot){ dot.remove(); }
+      box.dataset.notificationLatest=value;
       if(!box.dataset.notificationBound){
         box.dataset.notificationBound='1';
         box.addEventListener('click',()=>{
-          if(value) localStorage.setItem(key,value);
+          const latest=box.dataset.notificationLatest;
+          if(latest) localStorage.setItem(key,latest);
           box.querySelector('[data-dashboard-notification-dot]')?.remove();
         },{passive:true});
       }
@@ -119,8 +121,14 @@ const Page = (() => {
 
     let d;
     try {
-      d = await Api.get(`/${role}/dashboard`) || {};
+      d = await Api.get(`/${role}/dashboard`, {include_session:1}) || {};
+      const user = d.session_user ? Auth.bindRole(role, d.session_user) : await Auth.role(role);
+      if (!user) return;
     } catch (error) {
+      if (error.status === 403) {
+        location.href = '../login.html';
+        return;
+      }
       // Never leave dashboard cards visually loading forever after a failed
       // request. Show a useful state while preserving the rest of the page.
       document.querySelectorAll('[data-stat]').forEach((el) => {
@@ -129,7 +137,7 @@ const Page = (() => {
       });
       document.querySelectorAll('[data-today],[data-fee],[data-next-class],[data-homework],[data-today-classes],[data-teacher-recent]').forEach((el) => {
         el.classList.remove('loading');
-        if (!el.innerHTML.trim() || el.innerHTML.includes('Loading…')) {
+        if (!el.textContent.trim() || /^loading/i.test(el.textContent.trim())) {
           el.innerHTML = '<div class="empty-card"><b>Data unavailable</b><span>Please refresh the dashboard.</span></div>';
         }
       });
@@ -199,9 +207,11 @@ const Page = (() => {
         }catch(x){U.toast(x.message||'Could not load course details','error')}
       });
 
-      await refreshAdminDashboardNotifications();
+      void refreshAdminDashboardNotifications().catch(console.error);
       clearInterval(window.__rmctiAdminDashboardTimer);
-      window.__rmctiAdminDashboardTimer=setInterval(()=>refreshAdminDashboardNotifications().catch(()=>{}),60000);
+      window.__rmctiAdminDashboardTimer=setInterval(()=>{
+        if (!document.hidden) void refreshAdminDashboardNotifications().catch(console.error);
+      },60000);
     }
 
     if (role === 'teacher') {

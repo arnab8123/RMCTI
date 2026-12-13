@@ -395,18 +395,13 @@ window.RMCTIProfiles = {
 document.addEventListener('DOMContentLoaded', async () => {
   const role = document.body.dataset.role;
   const page = document.body.dataset.page;
-  // Standalone pages (Save Work and All Files) have their own page logic, but
-  // still need shared sidebar/theme/navigation binding and role verification.
   if (!role) return;
-  if (!page) {
-    rmctiBootSharedUI();
-    if (typeof Auth !== 'undefined' && Auth?.role) await Auth.role(role);
-    return;
-  }
 
   try {
-    const user = await Page.auth(role);
-    if (!user) return;
+    rmctiBootSharedUI();
+    if (page !== 'dashboard' && !await Auth.role(role)) return;
+    // Save Work, All Files, and Official Documents have their own page scripts.
+    if (!page) return;
 
     const dispatch = {
       'admin:dashboard': () => Page.dashboard('admin'),
@@ -450,12 +445,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     else console.warn(`No frontend handler for ${role}:${page}`);
     prepareMobileTables();
     if (!window.__rmctiMobileTableObserver) {
-      window.__rmctiMobileTableObserver = new MutationObserver(() => { prepareMobileTables(); rmctiUpgradeLoadingStates(); });
+      let layoutQueued = false;
+      window.__rmctiMobileTableObserver = new MutationObserver(() => {
+        if (layoutQueued) return;
+        layoutQueued = true;
+        requestAnimationFrame(() => {
+          layoutQueued = false;
+          prepareMobileTables();
+          rmctiUpgradeLoadingStates();
+        });
+      });
       window.__rmctiMobileTableObserver.observe(document.body, {subtree:true, childList:true});
     }
-    rmctiBootSharedUI();
   } catch (error) {
     console.error(error);
-    if (window.U?.toast) U.toast(error.message || 'Unable to load this page.', 'error');
+    if (typeof U !== 'undefined') U.toast(error.message || 'Unable to load this page.', 'error');
   }
 });

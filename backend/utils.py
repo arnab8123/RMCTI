@@ -34,7 +34,11 @@ def validate_password(p):
     return value
 
 def hp(p): return bcrypt.hashpw(validate_password(p).encode(),bcrypt.gensalt()).decode()
-def cp(p,h): return bcrypt.checkpw(p.encode(),h.encode())
+def cp(p,h):
+    try:
+        return bcrypt.checkpw(p.encode(), h.encode())
+    except ValueError:
+        return False
 def pd(v,req=False):
     if not v:
         if req: raise ValueError("Date is required")
