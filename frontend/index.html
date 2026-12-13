@@ -54,32 +54,8 @@
     }
     </script>
 
-    <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    
-    <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    colors: {
-                        rmcti: {
-                            navy: '#0b1a30',
-                            blue: '#004b87',
-                            gold: '#9e6429',
-                            red: '#b81d24',
-                            light: '#f8f9fa',
-                            dark: '#121212'
-                        }
-                    },
-                    fontFamily: {
-                        sans: ['Inter', 'Segoe UI', 'sans-serif'],
-                    }
-                }
-            }
-        }
-    </script>
-    
+
     <style>
         :root {
             --primary: #004b87;
@@ -1012,7 +988,8 @@
   }
 </style>
 <link rel="stylesheet" href="css/landing-downloads.css?v=5">
-<link rel="stylesheet" href="css/landing-loader.css?v=4">
+<link rel="stylesheet" href="css/landing-loader.css?v=5">
+<link rel="stylesheet" href="css/landing-tailwind.css?v=1">
 <script defer src="js/landing-downloads.js?v=2"></script>
 </head>
 <body class="antialiased">
@@ -1035,7 +1012,7 @@
 
         <header class="fixed top-4 left-1/2 w-11/12 max-w-7xl h-20 rounded-full flex justify-between items-center px-6 md:px-10 z-50">
             <div class="flex items-center gap-3">
-                <img src="asset/image.png" alt="Logo" class="w-12 h-12 rounded-full bg-white p-1" loading="lazy" decoding="async">
+                <img src="asset/rmcti-logo-128.webp" alt="Logo" class="w-12 h-12 rounded-full bg-white p-1" loading="lazy" decoding="async">
                 <div class="landing-brand-copy min-w-0">
                     <h1 class="text-white font-bold text-sm md:text-lg leading-tight tracking-wider whitespace-nowrap">RMCTI</h1>
                     <p class="text-[9px] md:text-xs text-gray-300 whitespace-nowrap">Digital Education</p>
@@ -1126,7 +1103,7 @@
     </div>
     <div class="hero-art">
       <div class="hero-art-orbit" aria-hidden="true"></div>
-      <div class="hero-photo-frame"><img class="hero-photo" src="asset/rmcti-est-2019.webp" alt="A view of the RMCTI training institute" loading="eager" decoding="async"></div>
+      <div class="hero-photo-frame"><img class="hero-photo" fetchpriority="high" src="asset/rmcti-est-2019.webp" alt="A view of the RMCTI training institute" loading="eager" decoding="async"></div>
       <div class="hero-floating-card"><div class="hero-floating-icon"><i class="fas fa-laptop-code"></i></div><div><strong>Learn by doing</strong><span>Skills for everyday digital life</span></div></div>
       <div class="hero-orbit-dot" aria-hidden="true"></div>
     </div>
@@ -1162,7 +1139,7 @@
     <div class="premium-wrap">
       <div class="section-heading reveal"><span class="section-kicker">Meet the faculty</span><h2 class="section-title">Guidance from people<br class="hidden sm:block"> who know their craft.</h2><p class="section-lead mt-4">A supportive faculty team brings experience across academics and computer education.</p></div>
       <div class="teacher-grid">
-        <article class="teacher-card reveal"><div class="teacher-photo"><img src="asset/faculty1.png" alt="P Modak, science and economics teacher" loading="lazy" decoding="async"></div><div class="teacher-info"><h3>P Modak</h3><div class="teacher-role">Science &amp; Economics</div><p>Government school teacher with 10 years of experience.</p></div></article>
+        <article class="teacher-card reveal"><div class="teacher-photo"><img src="asset/faculty1-640.webp" alt="P Modak, science and economics teacher" loading="lazy" decoding="async"></div><div class="teacher-info"><h3>P Modak</h3><div class="teacher-role">Science &amp; Economics</div><p>Government school teacher with 10 years of experience.</p></div></article>
         <article class="teacher-card reveal" style="transition-delay:100ms"><div class="teacher-photo"><img src="asset/faculty2.jpg" alt="S. Benarjee, computer fundamentals teacher" loading="lazy" decoding="async"></div><div class="teacher-info"><h3>S. Benarjee</h3><div class="teacher-role">Computer Fundamentals</div><p>Teaches advanced Excel and computer fundamentals.</p></div></article>
         <article class="teacher-card reveal" style="transition-delay:200ms"><div class="teacher-photo"><img src="asset/faculty3.jpg" alt="S. Kundu, computer hardware and software expert" loading="lazy" decoding="async"></div><div class="teacher-info"><h3>S. Kundu</h3><div class="teacher-role">Computer Expert</div><p>Specializes in computer hardware and software.</p></div></article>
       </div>
@@ -1228,7 +1205,7 @@
 <footer class="bg-rmcti-navy text-white relative z-10 horizontal-panel">
   <div class="footer-top">
     <div class="reveal">
-      <div class="flex items-center gap-3 mb-5"><img src="asset/image.png" alt="RMCTI logo" class="w-12 h-12 rounded-full bg-white p-1" loading="lazy" decoding="async"><div><h3 class="font-bold text-lg tracking-wider">RMCTI</h3><p class="text-xs text-gray-400">Ratna’s Modern Computer Training Institute</p></div></div>
+      <div class="flex items-center gap-3 mb-5"><img src="asset/rmcti-logo-128.webp" alt="RMCTI logo" class="w-12 h-12 rounded-full bg-white p-1" loading="lazy" decoding="async"><div><h3 class="font-bold text-lg tracking-wider">RMCTI</h3><p class="text-xs text-gray-400">Ratna’s Modern Computer Training Institute</p></div></div>
       <p class="text-gray-400 text-sm mb-6 leading-relaxed max-w-sm">Practical computer training, personal guidance and a welcoming place to build confidence in the digital world. Proudly serving students since 2019.</p>
       <div class="flex gap-3">
         <a href="https://www.facebook.com/share/1EPoHFZ5VA/" target="_blank" rel="noopener noreferrer" aria-label="Facebook" class="social-link w-10 h-10 rounded-full bg-white/10 flex items-center justify-center"><i class="fab fa-facebook-f"></i></a>

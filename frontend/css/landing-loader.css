@@ -78,7 +78,7 @@
     inset: 17%;
     z-index: 1;
     border-radius: 50%;
-    background: #fffaf2 url('../asset/image.png') center / 88% no-repeat;
+    background: #fffaf2 url('../asset/rmcti-logo-128.webp') center / 88% no-repeat;
     box-shadow: 0 0.6rem 2.2rem var(--loader-track);
     animation: loader-lift 2.6s ease-in-out infinite alternate;
 }

@@ -1,6 +1,6 @@
 from flask import Blueprint,request,current_app
 from flask_jwt_extended import create_access_token,jwt_required,get_jwt,set_access_cookies,unset_jwt_cookies
-from sqlalchemy import or_,func
+from sqlalchemy import or_, func, select
 from sqlalchemy.orm import joinedload, load_only
 from sqlalchemy.exc import IntegrityError
 from datetime import date,datetime,timedelta,time,timezone
@@ -976,10 +976,16 @@ def create_subject():
 @api.get("/public/stats")
 def public_stats():
     """Public landing-page counters. Only aggregate active totals are exposed."""
-    return ok({
-        "total_students": Student.query.filter_by(status="active").count(),
-        "total_teachers": Teacher.query.filter_by(status="active").count(),
-    })
+    active_students = select(func.count()).select_from(Student).where(Student.status == "active")
+    active_teachers = select(func.count()).select_from(Teacher).where(Teacher.status == "active")
+    students, teachers = db.session.execute(select(
+        active_students.scalar_subquery(),
+        active_teachers.scalar_subquery(),
+    )).one()
+    response, status = ok({"total_students": students, "total_teachers": teachers})
+    response.cache_control.public = True
+    response.cache_control.max_age = 30
+    return response, status
 
 @api.post("/admin/assistant")
 @_request_limit("40 per minute", scope="admin_assistant")
@@ -1014,7 +1020,6 @@ def admin_dashboard():
     now = datetime.now(ZoneInfo("Asia/Kolkata"))
     month = today.replace(day=1)
 
-    total_students = Student.query.filter_by(status="active").count()
     total_teachers = Teacher.query.filter_by(status="active").count()
     total_classes = (db.session.query(Class.id)
         .join(TeacherClass, TeacherClass.class_id == Class.id)
@@ -1024,7 +1029,9 @@ def admin_dashboard():
 
     # Fee totals are based on the same balance engine used by the fee collection
     # screens, so partial payments and the 15th-of-month fine stay consistent.
-    active_students = Student.query.filter_by(status="active").order_by(Student.name.asc()).all()
+    active_students = (db.session.query(Student.id, Student.name, Student.student_id)
+        .filter_by(status="active").order_by(Student.name.asc()).all())
+    total_students = len(active_students)
     balances_by_student = _fee_month_balances_bulk([x.id for x in active_students])
     due_count = 0
     pending_amount = Decimal("0.00")
@@ -1048,17 +1055,18 @@ def admin_dashboard():
             "status": "PARTIAL" if partial else "DUE",
         })
 
-    collection = (db.session.query(func.coalesce(func.sum(FeePayment.amount), 0))
-        .filter(FeePayment.fee_month == month).scalar()) or Decimal("0.00")
-    discount_total = (db.session.query(func.coalesce(func.sum(FeePayment.discount_amount), 0))
-        .filter(FeePayment.fee_month == month).scalar()) or Decimal("0.00")
+    collection, discount_total = db.session.query(
+        func.coalesce(func.sum(FeePayment.amount), 0),
+        func.coalesce(func.sum(FeePayment.discount_amount), 0),
+    ).filter(FeePayment.fee_month == month).one()
     credited_total = collection + discount_total
 
     # Build the actual schedule for today from the existing effective-schedule
     # engine, preserving reschedules/extras/weekly-only changes.
     active_classes = Class.query.filter_by(status="active").order_by(Class.class_name.asc()).all()
     class_by_id = {c.id: c for c in active_classes}
-    subject_by_id = {s.id: s for s in Subject.query.filter(Subject.id.in_([c.subject_id for c in active_classes] or [-1])).all()}
+    subject_ids = {c.subject_id for c in active_classes}
+    subject_by_id = {s.id: s for s in Subject.query.filter(Subject.id.in_(subject_ids))} if subject_ids else {}
     today_rows = []
     seen_today = set()
     schedules_by_class = _effective_class_schedule_bulk(active_classes, today, 1)
@@ -1104,12 +1112,12 @@ def admin_dashboard():
     deleted_teacher_ids = {x.teacher_id for x in deleted_today if x.teacher_id}
     deleted_allocation_ids = {x.allocation_id for x in deleted_today if x.allocation_id}
     allocation_lookup = {tc.id: tc for tc in TeacherClass.query.filter(
-        TeacherClass.id.in_(deleted_allocation_ids or {-1})
-    ).all()}
+        TeacherClass.id.in_(deleted_allocation_ids)
+    )} if deleted_allocation_ids else {}
     deleted_teacher_ids.update(tc.teacher_id for tc in allocation_lookup.values() if tc.teacher_id)
     teacher_lookup = {t.id: t for t in Teacher.query.filter(
-        Teacher.id.in_(deleted_teacher_ids or {-1})
-    ).all()}
+        Teacher.id.in_(deleted_teacher_ids)
+    )} if deleted_teacher_ids else {}
     for ex in deleted_today:
         c = class_by_id.get(ex.class_id)
         if not c:
@@ -1134,22 +1142,20 @@ def admin_dashboard():
     status_order = {"ONGOING": 0, "UPCOMING": 1, "COMPLETED": 2, "CANCELLED": 3}
     today_rows.sort(key=lambda x: (x.get("start_time") or "99:99", status_order.get(x.get("status"), 9), x.get("subject") or ""))
 
-    recent_payment_rows = (FeePayment.query
+    recent_payment_rows = (db.session.query(FeePayment, Student.name, Student.student_id)
         .join(Student, Student.id == FeePayment.student_id)
         .order_by(FeePayment.payment_date.desc(), FeePayment.id.desc()).limit(6).all())
-    recent_student_ids = {p.student_id for p in recent_payment_rows}
-    recent_students = {s.id: s for s in Student.query.filter(Student.id.in_(recent_student_ids or [-1])).all()}
     recent_payments = [{
         "receipt_number": p.receipt_number,
-        "student_name": recent_students.get(p.student_id).name if recent_students.get(p.student_id) else "",
-        "student_id": recent_students.get(p.student_id).student_id if recent_students.get(p.student_id) else "",
+        "student_name": name,
+        "student_id": student_id,
         "month": p.fee_month.strftime("%B %Y"),
         "amount": float(p.amount),
         "discount": float(p.discount_amount or 0),
         "credited": float(p.amount + (p.discount_amount or 0)),
         "method": p.payment_method,
         "payment_date": iso_ist(p.payment_date),
-    } for p in recent_payment_rows]
+    } for p, name, student_id in recent_payment_rows]
 
     unresolved_complaints = Complaint.query.filter(Complaint.status != "resolved").count()
     new_enquiries = Enquiry.query.filter_by(status="new").count()
