@@ -1477,13 +1477,18 @@ def _institute_report_payload(month):
 
     complaint_rows = (db.session.query(Complaint, Student)
         .join(Student, Student.id == Complaint.student_id)
+        .filter(Complaint.complaint_date >= period, Complaint.complaint_date < next_period)
         .order_by(Complaint.created_at.desc(), Complaint.id.desc()).all())
     complaints = [{"date": x.complaint_date.isoformat() if x.complaint_date else "",
         "student": s.name, "student_id": s.student_id, "subject": x.subject,
         "description": x.description, "status": x.status} for x, s in complaint_rows]
+    month_start_utc = datetime.combine(period, time.min, ZoneInfo("Asia/Kolkata")).astimezone(timezone.utc).replace(tzinfo=None)
+    next_month_utc = datetime.combine(next_period, time.min, ZoneInfo("Asia/Kolkata")).astimezone(timezone.utc).replace(tzinfo=None)
     enquiries = [{"date": e.created_at.isoformat(sep=" ") if e.created_at else "",
         "name": e.name, "phone": e.phone, "status": e.status, "message": e.message}
-        for e in Enquiry.query.order_by(Enquiry.created_at.desc(), Enquiry.id.desc()).all()]
+        for e in Enquiry.query.filter(Enquiry.created_at >= month_start_utc,
+            Enquiry.created_at < next_month_utc)
+            .order_by(Enquiry.created_at.desc(), Enquiry.id.desc()).all()]
 
     present = sum(1 for x in attendance_records if x["status"] == "present")
     absent = sum(1 for x in attendance_records if x["status"] == "absent")
@@ -1532,11 +1537,14 @@ def _report_export_response(month, kind):
         stream = io.StringIO(newline="")
         writer = csv.writer(stream)
         writer.writerow(["RMCTI Institute Report", month])
-        writer.writerow(["AI overview source", payload["overview_source"]])
-        writer.writerow(["AI generated institute overview", _report_text(payload["overview"])])
+        writer.writerow(["Reporting period", month])
+        writer.writerow(["AI Monthly Overview", "Source", payload["overview_source"]])
+        writer.writerow(["AI Monthly Overview", "Analysis", _report_text(payload["overview"])])
+        writer.writerow(["Data scope", "Payments, attendance, complaints and enquiries cover the selected month."])
+        writer.writerow(["Data scope", "Student, teacher and class registers show current records, not historical snapshots."])
         writer.writerow([])
         sheets = [
-            ("Summary", [["Metric", "Value"], *[[k, v] for k, v in payload["totals"].items()]]),
+            ("Monthly Summary", [["Metric", "Value"], *[[k, v] for k, v in payload["totals"].items()]]),
             ("Fee transactions", [["Date", "Receipt", "Student", "Student ID", "Amount", "Discount", "Method"], *[[r[k] for k in ("date","receipt","student","student_id","amount","discount","method")] for r in payload["payments"]]]),
             ("Attendance", [["Date", "Student", "Student ID", "Course", "Batch", "Subject", "Status"], *[[r[k] for k in ("date","student","student_id","course","batch","subject","status")] for r in payload["attendance_records"]]]),
             ("Students", [["Student ID", "Name", "Status", "Admission date", "Courses"], *[[r[k] for k in ("student_id","name","status","admission_date","courses")] for r in payload["students"]]]),
@@ -1558,14 +1566,19 @@ def _report_export_response(month, kind):
         value = _report_text(value)
         return ILLEGAL_CHARACTERS_RE.sub("", value)[:32767] if isinstance(value, str) else value
     wb = Workbook()
-    summary_sheet = wb.active
-    summary_sheet.title = "Overview"
-    summary_sheet.append(["RMCTI Institute Report", month])
-    summary_sheet.append(["Overview source", payload["overview_source"]])
-    summary_sheet.append(["AI generated overview", excel_value(payload["overview"])])
-    summary_sheet.append([])
+    overview_sheet = wb.active
+    overview_sheet.title = "AI Overview"
+    overview_sheet.append(["RMCTI Institute Report", month])
+    overview_sheet.append(["Reporting period", month])
+    overview_sheet.append(["AI overview source", payload["overview_source"]])
+    overview_sheet.append(["AI monthly analysis", excel_value(payload["overview"])])
+    overview_sheet.append(["Data scope", "Payments, attendance, complaints and enquiries cover the selected month."])
+    overview_sheet.append(["Data scope", "Student, teacher and class registers show current records, not historical snapshots."])
+
+    summary_sheet = wb.create_sheet("Monthly Summary")
     summary_sheet.append(["Metric", "Value"])
-    for key, value in payload["totals"].items():summary_sheet.append([key.replace("_", " ").title(), value])
+    for key, value in payload["totals"].items():
+        summary_sheet.append([key.replace("_", " ").title(), value])
     sheets = [
         ("Fee transactions", ["Date", "Receipt", "Student", "Student ID", "Amount", "Discount", "Method"], payload["payments"], ("date","receipt","student","student_id","amount","discount","method")),
         ("Attendance", ["Date", "Student", "Student ID", "Course", "Batch", "Subject", "Status"], payload["attendance_records"], ("date","student","student_id","course","batch","subject","status")),
@@ -1580,15 +1593,35 @@ def _report_export_response(month, kind):
         for record in rows:ws.append([excel_value(record[k]) for k in keys])
     for ws in wb.worksheets:
         ws.freeze_panes = "A2"
-        ws.auto_filter.ref = ws.dimensions
+        if ws.max_row > 1 and ws.title != "AI Overview":
+            ws.auto_filter.ref = ws.dimensions
         for cell in ws[1]:
             cell.font = Font(color="FFFFFF", bold=True)
             cell.fill = PatternFill("solid", fgColor="12345A")
             cell.alignment = Alignment(vertical="top", wrap_text=True)
+        if ws.title == "AI Overview":
+            for row in ws.iter_rows(min_row=2):
+                row[0].font = Font(bold=True, color="12345A")
+                row[1].alignment = Alignment(vertical="top", wrap_text=True)
+            ws.column_dimensions["A"].width = 30
+            ws.column_dimensions["B"].width = 100
+            ws.row_dimensions[4].height = max(72, min(240, 18 * (str(payload["overview"]).count("\n") + 3)))
+        elif ws.title == "Monthly Summary":
+            for row in ws.iter_rows(min_row=2):
+                metric = str(row[0].value or "").lower().replace(" ", "_")
+                if metric in {"fee_collected", "fee_discounts", "pending_fees"}:
+                    row[1].number_format = '₹#,##0.00;[Red]-₹#,##0.00'
+                elif metric == "attendance_percent":
+                    row[1].number_format = '0.0"%"'
+        elif ws.title == "Fee transactions":
+            for row in ws.iter_rows(min_row=2, min_col=5, max_col=6):
+                for cell in row:
+                    cell.number_format = '₹#,##0.00;[Red]-₹#,##0.00'
         for column in ws.columns:
             letter = column[0].column_letter
             width = min(52, max(12, max((len(str(cell.value or "")) for cell in column[:200]), default=10) + 2))
-            ws.column_dimensions[letter].width = width
+            if ws.title != "AI Overview":
+                ws.column_dimensions[letter].width = width
     data = io.BytesIO()
     wb.save(data)
     data.seek(0)
