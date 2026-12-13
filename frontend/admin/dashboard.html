@@ -4,12 +4,15 @@
     <link rel="apple-touch-icon" href="/favicon-192.png?v=20261029"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RMCTI · Dashboard</title><link rel="stylesheet" href="../css/variables.css?v=20261104"><link rel="stylesheet" href="../css/global.css?v=20261213-portal">
   <script>
     if (!(['localhost', '127.0.0.1'].includes(location.hostname) && location.port === '5500')) {
-      const preload = document.createElement('link');
-      preload.rel = 'preload';
-      preload.as = 'fetch';
-      preload.crossOrigin = 'use-credentials';
-      preload.href = '/api/admin/dashboard?include_session=1';
-      document.head.append(preload);
+      for (const [query, priority] of [['include_session=1&section=overview', 'high'], ['section=fees', 'low']]) {
+        const preload = document.createElement('link');
+        preload.rel = 'preload';
+        preload.as = 'fetch';
+        preload.crossOrigin = 'use-credentials';
+        preload.setAttribute('fetchpriority', priority);
+        preload.href = '/api/admin/dashboard?' + query;
+        document.head.append(preload);
+      }
     }
   </script>
 </head><body data-role="admin" data-page="dashboard"><div class="app"><aside class="side"><div class="brand"><img class="brandlogo" src="../asset/rmcti-logo-128.webp" alt="RMCTI logo" loading="lazy" decoding="async"> <span>RMCTI</span></div><nav class="nav"><a href="ai-assistant.html">✦ AI Assistant</a><a href="dashboard.html">⌂ Dashboard</a><a href="teachers.html">♙ Teachers</a><a href="register-teacher.html">＋ Register Teacher</a><a href="teacher-classes.html">▦ Allot Classes</a><a href="all-classes.html">▣ All Classes</a><a href="students.html">♧ Students</a><a href="register-student.html">＋ Register Student</a><a href="fee-structure.html">₹ Fee Structure</a><a href="fee-payment.html">₹ Collect Fee</a><a href="receipts.html">▤ Receipts</a><a href="attachments.html">📎 Attach File</a><a href="official-documents.html">▤ Upload Official Document</a><a href="all-files.html">🗂 All Files</a><a href="audit-logs.html">◷ Audit History</a><a href="reports.html">▤ Reports</a><a href="analytics.html">◈ Analytics</a><a href="complaints.html">⚠ Complaints</a><a href="enquiries.html">✉ Enquire</a><button type="button" data-theme>◐ Theme</button><button type="button" data-logout>↪ Logout</button></nav></aside><main class="main"><header class="top"><div><button type="button" class="btn secondary menu" data-menu>☰</button> <b>Dashboard</b></div><span class="muted" data-user></span></header><section class="content dashboard-content">
@@ -27,7 +30,7 @@
     <a class="card dashboard-stat stat-purple" href="teachers.html"><span class="dashboard-stat-icon">♙</span><span class="muted">Active Teachers</span><strong data-stat="active_teachers">—</strong></a>
     <a class="card dashboard-stat stat-teal" href="all-classes.html"><span class="dashboard-stat-icon">▣</span><span class="muted">Active Classes</span><strong data-stat="active_classes">—</strong></a>
     <a class="card dashboard-stat stat-green" href="receipts.html"><span class="dashboard-stat-icon">₹</span><span class="muted">This Month’s Collection</span><strong data-stat="this_month_collection">—</strong></a>
-    <a class="card dashboard-stat stat-orange" href="fee-payment.html?filter=due"><span class="dashboard-stat-icon">⚠</span><span class="muted">Pending Fees</span><strong data-stat="pending_fees">—</strong></a>
+    <a class="card dashboard-stat stat-orange" href="fee-payment.html?filter=due"><span class="dashboard-stat-icon">⚠</span><span class="muted">Pending Fees</span><strong data-stat="pending_fees" data-dashboard-fee>…</strong></a>
     <a class="card dashboard-stat stat-indigo" href="#today-classes"><span class="dashboard-stat-icon">📅</span><span class="muted">Today’s Classes</span><strong data-stat="today_classes_count">—</strong></a>
     <a class="card dashboard-stat stat-red" href="#today-classes"><span class="dashboard-stat-icon">✕</span><span class="muted">Cancelled Today</span><strong data-stat="cancelled_classes">—</strong></a>
     <a class="card dashboard-stat stat-emerald" href="#today-classes"><span class="dashboard-stat-icon">●</span><span class="muted">Currently Running</span><strong data-stat="running_classes">—</strong></a>
@@ -60,11 +63,11 @@
   <div class="dashboard-footer-grid">
     <a class="card dashboard-mini-panel" href="fee-payment.html?filter=due">
       <div><span class="mini-icon">◐</span><b>Partial Fees</b><small>Outstanding after partial payments</small></div>
-      <strong data-stat="partial_fees">—</strong>
+      <strong data-stat="partial_fees" data-dashboard-fee>…</strong>
     </a>
     <a class="card dashboard-mini-panel" href="fee-payment.html?filter=due">
       <div><span class="mini-icon">⚠</span><b>Fine</b><small>Late fines on unpaid balances</small></div>
-      <strong data-stat="fine">—</strong>
+      <strong data-stat="fine" data-dashboard-fee>…</strong>
     </a>
     <a class="card dashboard-mini-panel notification-box" data-notification-box="complaints" href="complaints.html">
       <div><span class="mini-icon">!</span><b>Open Complaints</b><small>Items needing admin attention</small></div>
@@ -75,5 +78,5 @@
       <strong data-stat="enquiries">—</strong>
     </a>
   </div>
-</section></main></div><script src="../js/theme.js?v=20260926"></script><script src="../js/api.js?v=20261213-portal"></script><script src="../js/utils.js?v=20261101"></script><script src="../js/auth.js?v=20261213-portal"></script><script src="../js/pages.js?v=20261213-admin-fast"></script><script src="../js/app.js?v=20261213-portal"></script>
+</section></main></div><script src="../js/theme.js?v=20260926"></script><script src="../js/api.js?v=20261213-portal"></script><script src="../js/utils.js?v=20261101"></script><script src="../js/auth.js?v=20261213-portal"></script><script src="../js/pages.js?v=20261213-admin-overview"></script><script src="../js/app.js?v=20261213-portal"></script>
 </body></html>

@@ -123,7 +123,9 @@ const Page = (() => {
 
     let d;
     try {
-      d = await Api.get(`/${role}/dashboard`, {include_session:1}) || {};
+      const params = {include_session:1};
+      if (role === 'admin') params.section = 'overview';
+      d = await Api.get(`/${role}/dashboard`, params) || {};
       const user = d.session_user ? Auth.bindRole(role, d.session_user) : await Auth.role(role);
       if (!user) return;
     } catch (error) {
@@ -137,7 +139,7 @@ const Page = (() => {
         el.classList.remove('loading');
         el.textContent = '—';
       });
-      document.querySelectorAll('[data-today],[data-fee],[data-next-class],[data-homework],[data-today-classes],[data-teacher-recent]').forEach((el) => {
+      document.querySelectorAll('[data-today],[data-fee],[data-next-class],[data-homework],[data-today-classes],[data-teacher-recent],[data-recent-payments],[data-pending-fees]').forEach((el) => {
         el.classList.remove('loading');
         if (!el.textContent.trim() || /^loading/i.test(el.textContent.trim())) {
           el.innerHTML = '<div class="empty-card"><b>Data unavailable</b><span>Please refresh the dashboard.</span></div>';
@@ -148,6 +150,7 @@ const Page = (() => {
 
     document.querySelectorAll('[data-stat]').forEach((el) => {
       const value = d[el.dataset.stat];
+      if (value === undefined && el.hasAttribute('data-dashboard-fee')) return;
       el.classList.remove('loading');
       el.textContent = value === undefined || value === null || value === '' ? '0' : String(value);
     });
@@ -158,12 +161,6 @@ const Page = (() => {
 
       const collection=q('[data-stat="this_month_collection"]');
       if(collection)collection.textContent=U.money(d.this_month_collection||0);
-      const pending=q('[data-stat="pending_fees"]');
-      if(pending)pending.textContent=U.money(d.pending_fees||0);
-      const partial=q('[data-stat="partial_fees"]');
-      if(partial)partial.textContent=U.money(d.partial_fees||0);
-      const fine=q('[data-stat="fine"]');
-      if(fine)fine.textContent=U.money(d.fine||0);
 
       const statusClass=(status)=>{
         const s=String(status||'').toLowerCase();
@@ -183,11 +180,30 @@ const Page = (() => {
           <strong>${U.money(p.amount)}${Number(p.discount||0)>0?`<small style="display:block;color:var(--muted);font-weight:500">Discount ${U.money(p.discount)}</small>`:''}</strong>
         </div>`).join('') || '<div class="empty-card"><b>No recent payments</b><span>Fee payments will appear here after collection.</span></div>');
 
-      fill(q('[data-pending-fees]'), (d.pending_students||[]).map(s=>`
-        <a class="dashboard-list-row" href="fee-payment.html?student=${encodeURIComponent(s.student_id)}">
-          <div><b>${U.esc(s.name)}</b><small>${U.esc(s.student_id)} · ${U.esc(s.status)}</small></div>
-          <strong>${U.money(s.amount)}</strong>
-        </a>`).join('') || '<div class="empty-card"><b>All caught up</b><span>No fee balances are pending.</span></div>');
+      const feeStats = ['pending_fees', 'partial_fees', 'fine'];
+      const renderFees = (fees) => {
+        feeStats.forEach((key) => setStat(key, U.money(fees[key] || 0)));
+        setDashboardContent('[data-pending-fees]', (fees.pending_students || []).map(s => `
+          <a class="dashboard-list-row" href="fee-payment.html?student=${encodeURIComponent(s.student_id)}">
+            <div><b>${U.esc(s.name)}</b><small>${U.esc(s.student_id)} · ${U.esc(s.status)}</small></div>
+            <strong>${U.money(s.amount)}</strong>
+          </a>`).join(''), '<div class="empty-card"><b>All caught up</b><span>No fee balances are pending.</span></div>');
+      };
+      const loadFees = async () => {
+        try {
+          renderFees(await Api.get('/admin/dashboard', {section:'fees'}));
+        } catch (error) {
+          if (error.status === 401) return;
+          feeStats.forEach((key) => setStat(key, '—'));
+          setDashboardContent('[data-pending-fees]', '<div class="empty-card"><b>Fee balances unavailable</b><button class="btn secondary small" type="button">Retry</button></div>');
+          q('[data-pending-fees] button')?.addEventListener('click', (event) => {
+            event.currentTarget.disabled = true;
+            void loadFees();
+          });
+        }
+      };
+      if (Object.hasOwn(d, 'pending_fees')) renderFees(d);
+      else void loadFees();
 
       q('[data-today-classes]')?.addEventListener('click',async(e)=>{
         const btn=e.target.closest('[data-dashboard-class]'); if(!btn)return;

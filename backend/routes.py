@@ -1028,31 +1028,11 @@ def admin_assistant_status():
     from .assistant import assistant_status
     return ok(assistant_status())
 
-@api.get("/admin/dashboard")
-@roles("admin")
-def admin_dashboard():
-    """Admin dashboard summary. Keeps the existing core counters and adds UI-ready
-    operational metrics so the frontend does not need to reproduce business logic."""
-    today = today_ist()
-    now = datetime.now(ZoneInfo("Asia/Kolkata"))
-    month = today.replace(day=1)
-
-    fee_totals = select(
-        func.coalesce(func.sum(FeePayment.amount), 0).label("collection"),
-        func.coalesce(func.sum(FeePayment.discount_amount), 0).label("discount"),
-    ).where(FeePayment.fee_month == month).subquery()
-    notification_totals = _admin_notification_totals()
-    active_teachers = select(func.count()).select_from(Teacher).where(Teacher.status == "active")
-    totals = db.session.execute(
-        select(fee_totals, notification_totals, active_teachers.scalar_subquery().label("active_teachers"))
-        .select_from(fee_totals.join(notification_totals, true()))
-    ).one()
-
+def _admin_dashboard_fees():
     # Fee totals are based on the same balance engine used by the fee collection
     # screens, so partial payments and the 15th-of-month fine stay consistent.
     active_students = (db.session.query(Student.id, Student.name, Student.student_id)
         .filter_by(status="active").order_by(Student.name.asc()).all())
-    total_students = len(active_students)
     balances_by_student = _fee_month_balances_bulk([x.id for x in active_students])
     due_count = 0
     pending_amount = Decimal("0.00")
@@ -1076,6 +1056,40 @@ def admin_dashboard():
                 "amount": float(outstanding),
                 "status": "PARTIAL" if partial else "DUE",
             })
+
+    return {
+        "fees_due": due_count,
+        "pending_fees": float(pending_amount),
+        "partial_fees": float(partial_amount),
+        "fine": float(fine_amount),
+        "pending_students": pending_students,
+    }
+
+
+@api.get("/admin/dashboard")
+@roles("admin")
+def admin_dashboard():
+    """Return the full dashboard or a section that the dashboard can load independently."""
+    section = request.args.get("section")
+    if section == "fees":
+        return _dashboard_response(_admin_dashboard_fees())
+
+    today = today_ist()
+    now = datetime.now(ZoneInfo("Asia/Kolkata"))
+    month = today.replace(day=1)
+
+    fee_totals = select(
+        func.coalesce(func.sum(FeePayment.amount), 0).label("collection"),
+        func.coalesce(func.sum(FeePayment.discount_amount), 0).label("discount"),
+    ).where(FeePayment.fee_month == month).subquery()
+    notification_totals = _admin_notification_totals()
+    active_teachers = select(func.count()).select_from(Teacher).where(Teacher.status == "active")
+    active_students = select(func.count()).select_from(Student).where(Student.status == "active")
+    totals = db.session.execute(
+        select(fee_totals, notification_totals, active_teachers.scalar_subquery().label("active_teachers"),
+               active_students.scalar_subquery().label("total_students"))
+        .select_from(fee_totals.join(notification_totals, true()))
+    ).one()
 
     # Build the actual schedule for today from the existing effective-schedule
     # engine, preserving reschedules/extras/weekly-only changes.
@@ -1177,12 +1191,10 @@ def admin_dashboard():
         "payment_date": iso_ist(p.payment_date),
     } for p, name, student_id in recent_payment_rows]
 
-    return _dashboard_response({
-        "total_students": total_students,
+    data = {
+        "total_students": totals.total_students,
         "total_teachers": totals.active_teachers,
         "total_classes": total_classes,
-        # Legacy field retained for existing pages.
-        "fees_due": due_count,
         "complaints": totals.open_complaints,
         "enquiries": totals.new_enquiries,
         "notifications": _admin_notification_data(totals),
@@ -1191,16 +1203,15 @@ def admin_dashboard():
         "this_month_collection": float(totals.collection),
         "this_month_discount": float(totals.discount),
         "this_month_credited": float(totals.collection + totals.discount),
-        "pending_fees": float(pending_amount),
-        "partial_fees": float(partial_amount),
-        "fine": float(fine_amount),
         "today_classes_count": len(today_rows),
         "cancelled_classes": sum(1 for x in today_rows if x["status"] == "CANCELLED"),
         "running_classes": sum(1 for x in today_rows if x["status"] == "ONGOING"),
         "todays_classes": today_rows,
         "recent_payments": recent_payments,
-        "pending_students": pending_students,
-    })
+    }
+    if section != "overview":
+        data.update(_admin_dashboard_fees())
+    return _dashboard_response(data)
 
 
 @api.get("/admin/search")
