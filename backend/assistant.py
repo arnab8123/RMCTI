@@ -346,7 +346,9 @@ class FlaskApi:
 
     def __init__(self):
         from flask import current_app, request
-        self._client = current_app.test_client()
+        # Disable the test client's private cookie jar so the request's actual
+        # authentication cookies below are forwarded unchanged.
+        self._client = current_app.test_client(use_cookies=False)
         # Portal requests usually authenticate with an HttpOnly cookie. Pass
         # it (and its CSRF token) through to the in-process REST client.
         self._headers = {key: request.headers[key] for key in ("Authorization", "Cookie", "X-CSRF-TOKEN")
