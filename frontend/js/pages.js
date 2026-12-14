@@ -1,3 +1,4 @@
+Warning: fs was declared with const; use let for reassignable variables.
 const Page = (() => {
   const days = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
   const q = (selector) => document.querySelector(selector);
@@ -1696,14 +1697,14 @@ const Page = (() => {
     const render = async () => {
       const serial=++renderSerial,month=selectedMonth();
       latest=null;
-      [q('[data-report-export-csv]'),q('[data-report-export-xlsx]')].forEach(button=>{if(button)button.disabled=true});
+      [q('[data-report-export-pdf]'),q('[data-report-export-csv]'),q('[data-report-export-xlsx]')].forEach(button=>{if(button)button.disabled=true});
       try {
         [summary,attendanceBody,teacherBody,q('[data-report-payments]'),q('[data-report-attendance-detail]'),q('[data-report-students]'),q('[data-report-teachers-full]'),q('[data-report-classes]'),q('[data-report-complaints]'),q('[data-report-enquiries]')].forEach(el=>{if(el)el.innerHTML=el===summary?'<div class="loading">Loading institute report…</div>':'<tr><td colspan="8" class="loading">Loading institute report…</td></tr>'});
         const aiSource=q('[data-report-ai-source]'),aiSummary=q('[data-report-ai-summary]');if(aiSource)aiSource.textContent='Preparing report…';if(aiSummary)aiSummary.textContent='Generating institute overview…';
         const d = await Api.get('/admin/reports/full', { month });
         if(serial!==renderSerial)return null;
         latest=d;
-        [q('[data-report-export-csv]'),q('[data-report-export-xlsx]')].forEach(button=>{if(button)button.disabled=false});
+        [q('[data-report-export-pdf]'),q('[data-report-export-csv]'),q('[data-report-export-xlsx]')].forEach(button=>{if(button)button.disabled=false});
         const report=d.summary||{},f=report.fees||{};
         if (monthLabel) {
           const [yy,mm]=month.split('-').map(Number),dt = new Date(yy,mm-1,1);
@@ -1743,7 +1744,7 @@ const Page = (() => {
         U.toast(e.message || 'Could not load report', 'error');
         fill(summary, '<div class="empty-card"><b>Report unavailable</b><span>Try another month or refresh the page.</span></div>');
         const aiSummary=q('[data-report-ai-summary]');if(aiSummary)aiSummary.textContent='Report analysis is unavailable until report data can be loaded.';
-        [q('[data-report-export-csv]'),q('[data-report-export-xlsx]')].forEach(button=>{if(button)button.disabled=true});
+        [q('[data-report-export-pdf]'),q('[data-report-export-csv]'),q('[data-report-export-xlsx]')].forEach(button=>{if(button)button.disabled=true});
         return null;
       }
     };
@@ -1751,6 +1752,7 @@ const Page = (() => {
     const downloadReport=async(kind,button)=>{if(!latest)return U.toast('Load the report first','warning');const old=button.textContent;button.disabled=true;button.textContent='Preparing…';try{const response=await fetch(`${reportApiBase}/admin/reports/export.${kind}?month=${encodeURIComponent(latest.month)}`,{credentials:'include'});if(!response.ok){let error={};try{error=await response.json()}catch{}throw Error(error.message||'Could not export report')}const blob=await response.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`rmcti-institute-report-${latest.month}.${kind}`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);U.toast(`${kind.toUpperCase()} institute report downloaded`)}catch(e){U.toast(e.message||'Report export failed','error')}finally{button.disabled=false;button.textContent=old}};
     q('[data-report-export-csv]')?.addEventListener('click',e=>downloadReport('csv',e.currentTarget));
     q('[data-report-export-xlsx]')?.addEventListener('click',e=>downloadReport('xlsx',e.currentTarget));
+    q('[data-report-export-pdf]')?.addEventListener('click',e=>downloadReport('pdf',e.currentTarget));
     q('[data-report-print]')?.addEventListener('click', () => window.print());
     await render();
   }
