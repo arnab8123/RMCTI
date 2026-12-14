@@ -1,4 +1,3 @@
-Warning: fs was declared with const; use let for reassignable variables.
 from flask import Blueprint,request,current_app,g
 from flask_jwt_extended import create_access_token,jwt_required,get_jwt,get_jwt_identity,set_access_cookies,unset_jwt_cookies
 from sqlalchemy import and_, case, or_, func, select, true
