@@ -1,3 +1,4 @@
+Warning: fs was declared with const; use let for reassignable variables.
 from flask import Blueprint,request,current_app,g
 from flask_jwt_extended import create_access_token,jwt_required,get_jwt,get_jwt_identity,set_access_cookies,unset_jwt_cookies
 from sqlalchemy import and_, case, or_, func, select, true
@@ -8,7 +9,7 @@ from decimal import Decimal
 from collections import defaultdict
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
-import os,uuid,json,csv,time as time_module
+import os,uuid,json,csv,re,time as time_module
 from werkzeug.utils import secure_filename
 from PIL import Image, ImageOps, UnidentifiedImageError
 import warnings
@@ -24,6 +25,7 @@ from .utils import *
 
 api=Blueprint("api",__name__,url_prefix="/api")
 api.register_blueprint(official_documents)
+_REPORT_OVERVIEW_CACHE = {}
 
 
 @api.get("/uploads/photos/<path:filename>")
@@ -1417,6 +1419,12 @@ def _report_text(value):
     return value
 
 
+def _report_overview_text(value):
+    """Keep the report narrative focused on findings, without generation labels."""
+    return "\n".join(line for line in str(value or "").splitlines()
+        if not re.search(r"\b(?:AI|Gemini|LLM|language model)\b", line, re.I)).strip()
+
+
 def _institute_report_payload(month):
     # The report endpoint is admin-protected; call the summary's undecorated
     # view once so the detailed export and on-screen KPIs share their rules.
@@ -1508,21 +1516,32 @@ def _institute_report_payload(month):
         f"₹{fee.get('pending', 0):,.2f} remains pending across {fee.get('pending_students', 0)} students. "
         + (f"Attendance was {compact['attendance_percent']}% ({present} present, {absent} absent). " if total_attendance else "No attendance was recorded for this period. ")
         + f"There are {compact['open_complaints']} unresolved complaints and {compact['new_enquiries']} new enquiries to review.")
-    ai_summary, ai_source = fallback, "Built-in analysis"
-    try:
-        from .assistant import gemini_generate
-        prompt = ("Write a concise institute management report in 4-6 short bullets, followed by 2 practical priorities. "
-            "Use only the aggregate facts below. Do not invent causes, names, or targets. State clearly when there is no data.\n" +
-            json.dumps(compact, ensure_ascii=False))
-        generated = gemini_generate([{"role": "user", "parts": [{"text": prompt}]}],
-            "You prepare accurate, concise operational summaries for a school administrator. Output plain text with bullets.",
-            deadline=time_module.monotonic() + 18)
-        parts = (((generated or {}).get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
-        text = "\n".join(p.get("text", "") for p in parts if p.get("text") and not p.get("thought")).strip()
-        if text:
-            ai_summary, ai_source = text[:6000], "Gemini"
-    except Exception as exc:
-        current_app.logger.info("Gemini report summary unavailable; using built-in summary (%s)", type(exc).__name__)
+    cache_key = json.dumps(compact, sort_keys=True, ensure_ascii=False)
+    cached_overview = _REPORT_OVERVIEW_CACHE.get(cache_key)
+    if cached_overview:
+        ai_summary, ai_source = cached_overview
+    else:
+        ai_summary, ai_source = fallback, "Built-in analysis"
+        try:
+            from .assistant import gemini_generate
+            prompt = ("Write an accurate, concise institute management overview for the selected month in 4-6 short bullets, followed by 2 practical priorities. "
+                "Use only the supplied aggregate facts. Do not invent causes, names, targets, or facts. Clearly state when a category has no data. "
+                "Do not mention AI, Gemini, automation, or how this overview was produced.\n" +
+                json.dumps(compact, ensure_ascii=False))
+            generated = gemini_generate([{"role": "user", "parts": [{"text": prompt}]}],
+                "You are an AI reporting analyst for a school administrator. Produce a clear, useful monthly report in plain text with bullets.",
+                deadline=time_module.monotonic() + 18)
+            parts = (((generated or {}).get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+            text = "\n".join(p.get("text", "") for p in parts if p.get("text") and not p.get("thought")).strip()
+            text = "\n".join(line for line in text.splitlines()
+                if not re.search(r"\b(?:AI|Gemini|LLM|language model)\b", line, re.I)).strip()
+            if text:
+                ai_summary, ai_source = text[:6000], "Gemini"
+        except Exception as exc:
+            current_app.logger.info("Gemini report summary unavailable; using built-in summary (%s)", type(exc).__name__)
+        _REPORT_OVERVIEW_CACHE[cache_key] = (ai_summary, ai_source)
+        if len(_REPORT_OVERVIEW_CACHE) > 48:
+            _REPORT_OVERVIEW_CACHE.pop(next(iter(_REPORT_OVERVIEW_CACHE)))
 
     return {"month": month, "summary": summary, "overview": ai_summary, "overview_source": ai_source,
         "students": students, "teachers": teachers, "classes": classes, "payments": payments,
@@ -1533,58 +1552,241 @@ def _institute_report_payload(month):
 def _report_export_response(month, kind):
     payload = _institute_report_payload(month)
     basename = f"rmcti-institute-report-{month}"
+    if kind == "pdf":
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4, landscape
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.lib.units import mm
+        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont
+        from xml.sax.saxutils import escape
+
+        data = io.BytesIO()
+        doc = SimpleDocTemplate(data, pagesize=landscape(A4), rightMargin=12*mm,
+            leftMargin=12*mm, topMargin=12*mm, bottomMargin=12*mm,
+            title=f"RMCTI Institute Report {month}", author="RMCTI")
+        font_path = os.path.join(os.path.dirname(__file__), "fonts", "NotoSansBengali.ttf")
+        if "RMCTIReport" not in pdfmetrics.getRegisteredFontNames():
+            pdfmetrics.registerFont(TTFont("RMCTIReport", font_path))
+        pdfmetrics.registerFontFamily("RMCTIReport", normal="RMCTIReport",
+            bold="RMCTIReport", italic="RMCTIReport", boldItalic="RMCTIReport")
+        report_font = "RMCTIReport"
+        styles = getSampleStyleSheet()
+        styles.add(ParagraphStyle(name="ReportTitle", parent=styles["Title"],
+            fontName=report_font, fontSize=18, leading=22, textColor=colors.white))
+        styles.add(ParagraphStyle(name="ReportPeriod", parent=styles["Normal"],
+            fontName=report_font, fontSize=8, leading=11, textColor=colors.white, alignment=2))
+        styles["Normal"].fontName = report_font
+        styles["Heading2"].fontName = report_font
+        styles.add(ParagraphStyle(name="ReportSubtitle", parent=styles["Normal"],
+            fontName=report_font, textColor=colors.HexColor("#526174"), spaceAfter=8))
+        styles.add(ParagraphStyle(name="ReportSection", parent=styles["Heading2"],
+            fontName=report_font, textColor=colors.HexColor("#12345A"), spaceBefore=10, spaceAfter=5))
+        styles.add(ParagraphStyle(name="ReportCell", parent=styles["BodyText"],
+            fontName=report_font, fontSize=7, leading=9, wordWrap="CJK"))
+        styles.add(ParagraphStyle(name="ReportHeaderCell", parent=styles["BodyText"],
+            fontName=report_font, fontSize=7, leading=9, textColor=colors.white, wordWrap="CJK"))
+        styles.add(ParagraphStyle(name="ReportOverview", parent=styles["BodyText"],
+            fontName=report_font, fontSize=9, leading=13, spaceAfter=4))
+        title = Table([[Paragraph("RMCTI  |  INSTITUTE MANAGEMENT REPORT", styles["ReportTitle"]),
+            Paragraph(f"REPORTING PERIOD<br/><b>{escape(month)}</b>", styles["ReportPeriod"])]],
+            colWidths=[205*mm, 62*mm], hAlign="LEFT")
+        title.setStyle(TableStyle([("BACKGROUND", (0,0), (-1,-1), colors.HexColor("#12345A")),
+            ("TEXTCOLOR", (0,0), (-1,-1), colors.white), ("VALIGN", (0,0), (-1,-1), "MIDDLE"),
+            ("LEFTPADDING", (0,0), (-1,-1), 10), ("RIGHTPADDING", (0,0), (-1,-1), 10),
+            ("TOPPADDING", (0,0), (-1,-1), 10), ("BOTTOMPADDING", (0,0), (-1,-1), 10)]))
+        story = [title, Spacer(1, 8), Paragraph("Management Overview", styles["ReportSection"])]
+        overview = _report_overview_text(payload["overview"])
+        for line in overview.splitlines() or ["No overview available."]:
+            if line.strip():
+                story.append(Paragraph(escape(line.strip()), styles["ReportOverview"]))
+        story.extend([Spacer(1, 5), Paragraph("Monthly Summary", styles["ReportSection"])])
+        summary_rows = [["Metric", "Value"]]
+        for key, value in payload["totals"].items():
+            label = str(key).replace("_", " ").title()
+            if key in {"fee_collected", "fee_discounts", "pending_fees"}:
+                value = f"₹{float(value or 0):,.2f}"
+            elif key == "attendance_percent" and value is not None:
+                value = f"{value}%"
+            summary_rows.append([label, str(value)])
+        tables = [
+            ("Fee transactions", ["Date", "Receipt", "Student", "Student ID", "Amount", "Discount", "Method"], payload["payments"], ("date","receipt","student","student_id","amount","discount","method")),
+            ("Attendance", ["Date", "Student", "Student ID", "Course", "Batch", "Subject", "Status"], payload["attendance_records"], ("date","student","student_id","course","batch","subject","status")),
+            ("Students", ["Student ID", "Name", "Status", "Admission date", "Courses"], payload["students"], ("student_id","name","status","admission_date","courses")),
+            ("Teachers", ["Teacher ID", "Name", "Status", "Qualification", "Weekly classes"], payload["teachers"], ("teacher_id","name","status","qualification","weekly_classes")),
+            ("Classes", ["Course", "Batch", "Subject", "Status", "Course type", "Active students", "Active teachers"], payload["classes"], ("course","batch","subject","status","course_type","active_students","active_teachers")),
+            ("Complaints", ["Date", "Student", "Student ID", "Subject", "Details", "Status"], payload["complaints"], ("date","student","student_id","subject","description","status")),
+            ("Enquiries", ["Date", "Name", "Phone", "Status", "Message"], payload["enquiries"], ("date","name","phone","status","message")),
+        ]
+
+        def report_table(rows, widths=None):
+            wrapped = [[Paragraph(escape(str(value if value is not None else "")),
+                styles["ReportHeaderCell"] if row_index == 0 else styles["ReportCell"])
+                for value in row] for row_index, row in enumerate(rows)]
+            if widths is None:
+                widths = [267*mm / max(1, len(rows[0]))] * max(1, len(rows[0]))
+            table = Table(wrapped, colWidths=widths, repeatRows=1, splitByRow=1, splitInRow=1, hAlign="LEFT")
+            table.setStyle(TableStyle([
+                ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#12345A")),
+                ("TEXTCOLOR", (0,0), (-1,0), colors.white),
+                ("FONTNAME", (0,0), (-1,0), "Helvetica-Bold"),
+                ("FONTSIZE", (0,0), (-1,-1), 7), ("LEADING", (0,0), (-1,-1), 9),
+                ("GRID", (0,0), (-1,-1), .25, colors.HexColor("#CBD5E1")),
+                ("ROWBACKGROUNDS", (0,1), (-1,-1), [colors.white, colors.HexColor("#F3F6FA")]),
+                ("VALIGN", (0,0), (-1,-1), "TOP"),
+                ("LEFTPADDING", (0,0), (-1,-1), 4), ("RIGHTPADDING", (0,0), (-1,-1), 4),
+                ("TOPPADDING", (0,0), (-1,-1), 4), ("BOTTOMPADDING", (0,0), (-1,-1), 4),
+            ]))
+            return table
+
+        story.append(report_table(summary_rows, [115*mm, 145*mm]))
+        story.append(Paragraph("The summary and detailed activity sections use records for the selected month. Student, teacher, and class registers show current records.", styles["ReportSubtitle"]))
+        for title, headers, records, keys in tables:
+            story.extend([Paragraph(title, styles["ReportSection"]),
+                report_table([headers, *[[record.get(key, "") for key in keys] for record in records]])])
+        def page_chrome(canvas, document):
+            canvas.saveState()
+            canvas.setFillColor(colors.HexColor("#526174"))
+            canvas.setFont(report_font, 8)
+            canvas.drawString(12*mm, 7*mm, f"RMCTI  ·  Institute report  ·  {month}")
+            canvas.drawRightString(285*mm, 7*mm, f"Page {document.page}")
+            canvas.restoreState()
+
+        doc.build(story, onFirstPage=page_chrome, onLaterPages=page_chrome)
+        data.seek(0)
+        return send_file(data, mimetype="application/pdf", as_attachment=True, download_name=basename + ".pdf")
+
     if kind == "csv":
         stream = io.StringIO(newline="")
         writer = csv.writer(stream)
-        writer.writerow(["RMCTI Institute Report", month])
-        writer.writerow(["Reporting period", month])
-        writer.writerow(["AI Monthly Overview", "Source", payload["overview_source"]])
-        writer.writerow(["AI Monthly Overview", "Analysis", _report_text(payload["overview"])])
-        writer.writerow(["Data scope", "Payments, attendance, complaints and enquiries cover the selected month."])
-        writer.writerow(["Data scope", "Student, teacher and class registers show current records, not historical snapshots."])
-        writer.writerow([])
-        sheets = [
-            ("Monthly Summary", [["Metric", "Value"], *[[k, v] for k, v in payload["totals"].items()]]),
-            ("Fee transactions", [["Date", "Receipt", "Student", "Student ID", "Amount", "Discount", "Method"], *[[r[k] for k in ("date","receipt","student","student_id","amount","discount","method")] for r in payload["payments"]]]),
-            ("Attendance", [["Date", "Student", "Student ID", "Course", "Batch", "Subject", "Status"], *[[r[k] for k in ("date","student","student_id","course","batch","subject","status")] for r in payload["attendance_records"]]]),
-            ("Students", [["Student ID", "Name", "Status", "Admission date", "Courses"], *[[r[k] for k in ("student_id","name","status","admission_date","courses")] for r in payload["students"]]]),
-            ("Teachers", [["Teacher ID", "Name", "Status", "Qualification", "Weekly classes"], *[[r[k] for k in ("teacher_id","name","status","qualification","weekly_classes")] for r in payload["teachers"]]]),
-            ("Classes", [["Course", "Batch", "Subject", "Status", "Course type", "Active students", "Active teachers"], *[[r[k] for k in ("course","batch","subject","status","course_type","active_students","active_teachers")] for r in payload["classes"]]]),
-            ("Complaints", [["Date", "Student", "Student ID", "Subject", "Details", "Status"], *[[r[k] for k in ("date","student","student_id","subject","description","status")] for r in payload["complaints"]]]),
-            ("Enquiries", [["Date", "Name", "Phone", "Status", "Message"], *[[r[k] for k in ("date","name","phone","status","message")] for r in payload["enquiries"]]])]
-        for title, rows in sheets:
-            writer.writerow([title])
-            for row in rows:writer.writerow([_report_text(v) for v in row])
-            writer.writerow([])
+        columns = ["Record Type", "Reporting Period", "Date", "Reference", "Person ID", "Name",
+            "Course", "Batch", "Subject", "Status", "Amount", "Discount", "Method", "Details", "Metric", "Value"]
+        writer.writerow(columns)
+        def csv_record(record_type, **values):
+            if "PersonID" in values:
+                values["Person ID"] = values.pop("PersonID")
+            row = {"Record Type": record_type, "Reporting Period": month, **values}
+            writer.writerow([_report_text(row.get(column, "")) for column in columns])
+
+        csv_record("Institute Report", Details="RMCTI monthly institute report")
+        csv_record("Management Overview", Details=_report_overview_text(payload["overview"]))
+        csv_record("Data Scope", Details="Payments, attendance, complaints and enquiries cover the selected month.")
+        csv_record("Data Scope", Details="Student, teacher and class registers show current records, not historical snapshots.")
+        for key, value in payload["totals"].items():
+            csv_record("Monthly Summary", Metric=key.replace("_", " ").title(), Value=value)
+        for r in payload["payments"]:
+            csv_record("Fee Transaction", Date=r["date"], Reference=r["receipt"], PersonID=r["student_id"],
+                Name=r["student"], Amount=r["amount"], Discount=r["discount"], Method=r["method"])
+        for r in payload["attendance_records"]:
+            csv_record("Attendance", Date=r["date"], PersonID=r["student_id"], Name=r["student"],
+                Course=r["course"], Batch=r["batch"], Subject=r["subject"], Status=r["status"])
+        for r in payload["students"]:
+            csv_record("Student Register", Date=r["admission_date"], PersonID=r["student_id"],
+                Name=r["name"], Status=r["status"], Details=r["courses"])
+        for r in payload["teachers"]:
+            csv_record("Teacher Register", PersonID=r["teacher_id"], Name=r["name"], Status=r["status"],
+                Details=r["qualification"], Metric="Weekly classes", Value=r["weekly_classes"])
+        for r in payload["classes"]:
+            csv_record("Class Register", Name=r["course"], Course=r["course"], Batch=r["batch"],
+                Subject=r["subject"], Status=r["status"], Details=r["course_type"],
+                Metric="Active students / teachers", Value=f"{r['active_students']} / {r['active_teachers']}")
+        for r in payload["complaints"]:
+            csv_record("Complaint", Date=r["date"], PersonID=r["student_id"], Name=r["student"],
+                Subject=r["subject"], Status=r["status"], Details=r["description"])
+        for r in payload["enquiries"]:
+            csv_record("Website Enquiry", Date=r["date"], Name=r["name"], Status=r["status"],
+                Reference=r["phone"], Details=r["message"])
         data = io.BytesIO(("\ufeff" + stream.getvalue()).encode("utf-8"))
         return send_file(data, mimetype="text/csv; charset=utf-8", as_attachment=True, download_name=basename + ".csv")
 
     from openpyxl import Workbook
     from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
     from openpyxl.styles import Font, PatternFill, Alignment
+    from openpyxl.worksheet.table import Table, TableStyleInfo
     def excel_value(value):
         value = _report_text(value)
         return ILLEGAL_CHARACTERS_RE.sub("", value)[:32767] if isinstance(value, str) else value
     wb = Workbook()
+    wb.properties.title = f"RMCTI Institute Report {month}"
+    wb.properties.subject = "Monthly institute management report"
+    navy, blue, pale, white = "12345A", "1D4E78", "EAF1F8", "FFFFFF"
     overview_sheet = wb.active
-    overview_sheet.title = "AI Overview"
-    overview_sheet.append(["RMCTI Institute Report", month])
-    overview_sheet.append(["Reporting period", month])
-    overview_sheet.append(["AI overview source", payload["overview_source"]])
-    overview_sheet.append(["AI monthly analysis", excel_value(payload["overview"])])
-    overview_sheet.append(["Data scope", "Payments, attendance, complaints and enquiries cover the selected month."])
-    overview_sheet.append(["Data scope", "Student, teacher and class registers show current records, not historical snapshots."])
+    overview_sheet.title = "Overview"
+    overview_sheet.sheet_view.showGridLines = False
+    overview_sheet.merge_cells("A1:G1")
+    overview_sheet["A1"] = "RMCTI  |  INSTITUTE MANAGEMENT REPORT"
+    overview_sheet["A1"].font = Font(name="Aptos Display", size=18, bold=True, color=white)
+    overview_sheet["A1"].fill = PatternFill("solid", fgColor=navy)
+    overview_sheet["A1"].alignment = Alignment(vertical="center")
+    overview_sheet.row_dimensions[1].height = 34
+    overview_sheet.merge_cells("A2:G2")
+    overview_sheet["A2"] = f"MONTHLY REPORT  ·  {month}"
+    overview_sheet["A2"].font = Font(name="Aptos", size=11, bold=True, color=blue)
+    overview_sheet["A2"].fill = PatternFill("solid", fgColor=pale)
+    overview_sheet.row_dimensions[2].height = 24
+    overview_sheet.merge_cells("A4:G4")
+    overview_sheet["A4"] = "MANAGEMENT OVERVIEW"
+    overview_sheet["A4"].font = Font(bold=True, color=white, size=11)
+    overview_sheet["A4"].fill = PatternFill("solid", fgColor=blue)
+    overview_sheet.merge_cells("A5:G8")
+    overview_sheet["A5"] = excel_value(_report_overview_text(payload["overview"]))
+    overview_sheet["A5"].alignment = Alignment(wrap_text=True, vertical="top")
+    overview_sheet["A5"].font = Font(name="Aptos", size=11, color="26364A")
+    overview_sheet["A5"].fill = PatternFill("solid", fgColor="F7F9FC")
+    overview_sheet.row_dimensions[5].height = 28
+    overview_sheet.row_dimensions[6].height = 28
+    overview_sheet.row_dimensions[7].height = 28
+    overview_sheet.row_dimensions[8].height = 28
+    overview_sheet.merge_cells("A10:G10")
+    overview_sheet["A10"] = "KEY MONTHLY FIGURES"
+    overview_sheet["A10"].font = Font(bold=True, color=white, size=11)
+    overview_sheet["A10"].fill = PatternFill("solid", fgColor=blue)
+    overview_metrics = [
+        ("Fee Collected", payload["totals"].get("fee_collected", 0)),
+        ("Pending Fees", payload["totals"].get("pending_fees", 0)),
+        ("Active Students", payload["totals"].get("active_students", 0)),
+        ("Active Teachers", payload["totals"].get("active_teachers", 0)),
+        ("Active Classes", payload["totals"].get("active_classes", 0)),
+        ("Attendance Rate", payload["totals"].get("attendance_percent")),
+    ]
+    for idx, (label, value) in enumerate(overview_metrics):
+        row, col = 12 + (idx // 3) * 2, 1 + (idx % 3) * 2
+        overview_sheet.cell(row, col, label).font = Font(bold=True, color=navy, size=9)
+        overview_sheet.cell(row, col).fill = PatternFill("solid", fgColor=pale)
+        overview_sheet.merge_cells(start_row=row, start_column=col, end_row=row, end_column=col+1)
+        value_cell = overview_sheet.cell(row+1, col, value if value is not None else "N/A")
+        overview_sheet.merge_cells(start_row=row+1, start_column=col, end_row=row+1, end_column=col+1)
+        value_cell.font = Font(bold=True, color=navy, size=14)
+        value_cell.alignment = Alignment(vertical="center")
+        if label in {"Fee Collected", "Pending Fees"}:
+            value_cell.number_format = '₹#,##0.00;[Red]-₹#,##0.00'
+        elif label == "Attendance Rate" and value is not None:
+            value_cell.number_format = '0.0"%"'
+    overview_sheet.merge_cells("A17:G17")
+    overview_sheet["A17"] = "REPORT SCOPE"
+    overview_sheet["A17"].font = Font(bold=True, color=white, size=10)
+    overview_sheet["A17"].fill = PatternFill("solid", fgColor=blue)
+    overview_sheet.merge_cells("A18:G18")
+    overview_sheet["A18"] = "Payments, attendance, complaints and enquiries cover the selected month. Student, teacher and class registers show current records."
+    overview_sheet["A18"].alignment = Alignment(wrap_text=True, vertical="top")
+    overview_sheet.row_dimensions[18].height = 32
+    for column in "ABCDEFG":
+        overview_sheet.column_dimensions[column].width = 18
+    overview_sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    overview_sheet.page_setup.fitToWidth = 1
+    overview_sheet.page_setup.fitToHeight = 1
 
     summary_sheet = wb.create_sheet("Monthly Summary")
     summary_sheet.append(["Metric", "Value"])
     for key, value in payload["totals"].items():
         summary_sheet.append([key.replace("_", " ").title(), value])
     sheets = [
-        ("Fee transactions", ["Date", "Receipt", "Student", "Student ID", "Amount", "Discount", "Method"], payload["payments"], ("date","receipt","student","student_id","amount","discount","method")),
+        ("Fee Transactions", ["Date", "Receipt", "Student", "Student ID", "Amount", "Discount", "Method"], payload["payments"], ("date","receipt","student","student_id","amount","discount","method")),
         ("Attendance", ["Date", "Student", "Student ID", "Course", "Batch", "Subject", "Status"], payload["attendance_records"], ("date","student","student_id","course","batch","subject","status")),
-        ("Students", ["Student ID", "Name", "Status", "Admission date", "Courses"], payload["students"], ("student_id","name","status","admission_date","courses")),
-        ("Teachers", ["Teacher ID", "Name", "Status", "Qualification", "Weekly classes"], payload["teachers"], ("teacher_id","name","status","qualification","weekly_classes")),
-        ("Classes", ["Course", "Batch", "Subject", "Status", "Course type", "Active students", "Active teachers"], payload["classes"], ("course","batch","subject","status","course_type","active_students","active_teachers")),
+        ("Student Register", ["Student ID", "Name", "Status", "Admission Date", "Courses"], payload["students"], ("student_id","name","status","admission_date","courses")),
+        ("Teacher Register", ["Teacher ID", "Name", "Status", "Qualification", "Weekly Classes"], payload["teachers"], ("teacher_id","name","status","qualification","weekly_classes")),
+        ("Class Register", ["Course", "Batch", "Subject", "Status", "Course Type", "Active Students", "Active Teachers"], payload["classes"], ("course","batch","subject","status","course_type","active_students","active_teachers")),
         ("Complaints", ["Date", "Student", "Student ID", "Subject", "Details", "Status"], payload["complaints"], ("date","student","student_id","subject","description","status")),
         ("Enquiries", ["Date", "Name", "Phone", "Status", "Message"], payload["enquiries"], ("date","name","phone","status","message"))]
     for name, headers, rows, keys in sheets:
@@ -1592,36 +1794,49 @@ def _report_export_response(month, kind):
         ws.append(headers)
         for record in rows:ws.append([excel_value(record[k]) for k in keys])
     for ws in wb.worksheets:
-        ws.freeze_panes = "A2"
-        if ws.max_row > 1 and ws.title != "AI Overview":
-            ws.auto_filter.ref = ws.dimensions
+        ws.sheet_view.showGridLines = False
+        if ws.title != "Overview":
+            ws.freeze_panes = "A2"
         for cell in ws[1]:
-            cell.font = Font(color="FFFFFF", bold=True)
-            cell.fill = PatternFill("solid", fgColor="12345A")
+            cell.font = Font(name="Aptos", color=white, bold=True)
+            cell.fill = PatternFill("solid", fgColor=navy)
             cell.alignment = Alignment(vertical="top", wrap_text=True)
-        if ws.title == "AI Overview":
-            for row in ws.iter_rows(min_row=2):
-                row[0].font = Font(bold=True, color="12345A")
-                row[1].alignment = Alignment(vertical="top", wrap_text=True)
-            ws.column_dimensions["A"].width = 30
-            ws.column_dimensions["B"].width = 100
-            ws.row_dimensions[4].height = max(72, min(240, 18 * (str(payload["overview"]).count("\n") + 3)))
-        elif ws.title == "Monthly Summary":
+        if ws.title == "Monthly Summary":
+            ws.auto_filter.ref = ws.dimensions
+            ws.column_dimensions["A"].width = 28
+            ws.column_dimensions["B"].width = 20
             for row in ws.iter_rows(min_row=2):
                 metric = str(row[0].value or "").lower().replace(" ", "_")
                 if metric in {"fee_collected", "fee_discounts", "pending_fees"}:
                     row[1].number_format = '₹#,##0.00;[Red]-₹#,##0.00'
                 elif metric == "attendance_percent":
                     row[1].number_format = '0.0"%"'
-        elif ws.title == "Fee transactions":
+        elif ws.title == "Fee Transactions":
             for row in ws.iter_rows(min_row=2, min_col=5, max_col=6):
                 for cell in row:
                     cell.number_format = '₹#,##0.00;[Red]-₹#,##0.00'
-        for column in ws.columns:
-            letter = column[0].column_letter
-            width = min(52, max(12, max((len(str(cell.value or "")) for cell in column[:200]), default=10) + 2))
-            if ws.title != "AI Overview":
+        if ws.title not in {"Overview", "Monthly Summary"}:
+            for column in ws.columns:
+                letter = column[0].column_letter
+                width = min(44, max(12, max((len(str(cell.value or "")) for cell in column[:200]), default=10) + 2))
                 ws.column_dimensions[letter].width = width
+            if ws.max_row > 1:
+                table = Table(displayName="Report" + re.sub(r"[^A-Za-z0-9]", "", ws.title), ref=ws.dimensions)
+                table.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showFirstColumn=False,
+                    showLastColumn=False, showRowStripes=True, showColumnStripes=False)
+                ws.add_table(table)
+            else:
+                ws.auto_filter.ref = ws.dimensions
+        if ws.title == "Monthly Summary":
+            for row in ws.iter_rows(min_row=2):
+                metric = str(row[0].value or "").lower().replace(" ", "_")
+                if metric in {"fee_collected", "fee_discounts", "pending_fees"}:
+                    row[1].number_format = '₹#,##0.00;[Red]-₹#,##0.00'
+                elif metric == "attendance_percent":
+                    row[1].number_format = '0.0"%"'
+            table = Table(displayName="MonthlySummaryTable", ref=ws.dimensions)
+            table.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=True)
+            ws.add_table(table)
     data = io.BytesIO()
     wb.save(data)
     data.seek(0)
@@ -1668,6 +1883,17 @@ def admin_report_xlsx():
     try:return _report_export_response(month, "xlsx")
     except Exception:
         db.session.rollback();current_app.logger.exception("Excel institute report export failed")
+        return err("Could not export the institute report", 500)
+
+
+@api.get("/admin/reports/export.pdf")
+@roles("admin")
+def admin_report_pdf():
+    month = _parse_report_month()
+    if not month:return err("Invalid month. Use YYYY-MM")
+    try:return _report_export_response(month, "pdf")
+    except Exception:
+        db.session.rollback();current_app.logger.exception("PDF institute report export failed")
         return err("Could not export the institute report", 500)
 
 
