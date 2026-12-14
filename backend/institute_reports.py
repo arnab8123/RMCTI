@@ -39,7 +39,6 @@ METRICS = (
     ("active_students", "Currently active students"), ("active_teachers", "Currently active teachers"),
     ("active_classes", "Currently active classes"),
 )
-KEY_FIGURES = ("fee_collected", "pending_fees", "attendance_percent", "active_students")
 # Each column describes the database field, label and preferred workbook width.
 REGISTERS = (
     ("Fee Transactions", "payments", (("date", "Payment date (IST)", 22), ("receipt", "Receipt no.", 20),
@@ -148,39 +147,62 @@ def _spreadsheet_text(value):
     return value
 
 
+def _metric_unit(key):
+    if key in CURRENCY:
+        return "INR"
+    return "%" if key == "attendance_percent" else "Count"
+
+
+def _management_notes(payload):
+    yield from payload["overview_sections"]
+    yield ("Fee reporting period", SCOPE[0])
+    yield ("Register scope", SCOPE[1])
+
+
 def export_csv(payload):
-    """Use section-specific headings so the report opens like a register, with rectangular rows."""
+    """Write a single importable table; the register column is the primary filter."""
     output = io.StringIO(newline="")
-    writer = csv.writer(output)
-    width = max(len(columns) for _, _, columns in REGISTERS)
+    fields = (
+        "Register", "Report month", "Scope", "Date (IST)", "ID", "Name", "Reference",
+        "Course", "Batch", "Subject", "Status", "Payment method",
+        "Amount (INR)", "Waiver (INR)", "Phone", "Class allocations",
+        "Active students", "Active teachers", "Metric or topic", "Value", "Unit", "Notes",
+    )
+    writer = csv.DictWriter(output, fieldnames=fields)
+    writer.writeheader()
 
-    def row(*values):
-        writer.writerow([_spreadsheet_text(value) for value in values] + [""] * (width - len(values)))
+    def row(register, values, scope="Selected month"):
+        writer.writerow({
+            "Register": register, "Report month": payload["month"], "Scope": scope,
+            **{key: _spreadsheet_text(value) for key, value in values.items()},
+        })
 
-    row(INSTITUTE)
-    row(TITLE, period_label(payload["month"]))
-    row()
-    row("Management overview")
-    row("Topic", "Findings")
-    for title, finding in payload["overview_sections"]:
-        row(title, finding)
-    row()
-    row("Monthly figures")
-    row("Metric", "Value", "Unit")
     for key, label, value in figures(payload):
-        unit = "INR" if key in CURRENCY else "%" if key == "attendance_percent" else "Count"
-        row(label, "Not recorded" if value is None else value, unit)
-    row()
-    for note in SCOPE:
-        row("Scope", note)
+        row("Monthly Summary", {
+            "Metric or topic": label, "Value": value, "Unit": _metric_unit(key),
+            "Notes": "Not recorded" if value is None else "",
+        }, scope="Current snapshot" if key in {"active_students", "active_teachers", "active_classes"} else "Selected month")
+    for topic, finding in _management_notes(payload):
+        row("Management Notes", {"Metric or topic": topic, "Notes": finding})
+    column_map = {
+        "date": "Date (IST)", "admission_date": "Date (IST)",
+        "student_id": "ID", "teacher_id": "ID", "student": "Name", "name": "Name",
+        "receipt": "Reference", "course": "Course", "batch": "Batch", "subject": "Subject",
+        "status": "Status", "method": "Payment method", "amount": "Amount (INR)",
+        "discount": "Waiver (INR)", "phone": "Phone", "weekly_classes": "Class allocations",
+        "active_students": "Active students", "active_teachers": "Active teachers",
+        "courses": "Course", "description": "Notes", "message": "Notes",
+        "course_type": "Notes", "qualification": "Notes",
+    }
     for title, source, columns in REGISTERS:
-        row()
-        row(title, "Current register" if source in SNAPSHOTS else period_label(payload["month"]))
-        row(*(label for _, label, _ in columns))
+        if source in SNAPSHOTS:
+            scope = "Current register"
+        elif source == "payments":
+            scope = "Selected fee month"
+        else:
+            scope = "Selected month"
         for record in payload[source]:
-            row(*(record.get(key) for key, _, _ in columns))
-        if not payload[source]:
-            row("No records")
+            row(title, {column_map[key]: record.get(key) for key, _, _ in columns}, scope)
     return io.BytesIO(output.getvalue().encode("utf-8-sig"))
 
 
@@ -191,143 +213,99 @@ def export_excel(payload):
     from openpyxl.utils import get_column_letter
     from openpyxl.worksheet.table import Table, TableStyleInfo
 
-    navy, teal, soft, ink = "18354A", "16696B", "EFF6F6", "213646"
     workbook = Workbook()
     workbook.properties.creator = INSTITUTE
     workbook.properties.title = f"{TITLE} | {period_label(payload['month'])}"
+    navy = "004B87"
+    band = PatternFill("solid", fgColor="F0F4F8")
+    body_font = Font(name="Aptos", size=11, color="202124")
+    month = date.fromisoformat(f"{payload['month']}-01")
 
-    def text_value(value):
-        if isinstance(value, str):
-            return _spreadsheet_text(ILLEGAL_CHARACTERS_RE.sub("", value))[:32767]
-        return value
+    def write_table(sheet, headers, widths, rows, name, formats):
+        for column, (header, width) in enumerate(zip(headers, widths), 1):
+            cell = sheet.cell(1, column, header)
+            cell.font = Font(name="Aptos", size=11, bold=True, color="FFFFFF")
+            cell.fill = PatternFill("solid", fgColor=navy)
+            cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True, indent=1)
+            sheet.column_dimensions[get_column_letter(column)].width = width
+        sheet.row_dimensions[1].height = 26
+        sheet.freeze_panes = "A2"
+        sheet.sheet_view.showGridLines = False
 
-    def merged(ws, row, first, last, value, size=11, bold=False, color=ink, fill=None):
-        ws.merge_cells(start_row=row, start_column=first, end_row=row, end_column=last)
-        cell = ws.cell(row, first, text_value(value))
-        cell.font = Font(name="Aptos", size=size, color=color, bold=bold)
-        cell.alignment = Alignment(vertical="center", wrap_text=True, indent=1)
-        if fill:
-            for column in range(first, last + 1):
-                ws.cell(row, column).fill = PatternFill("solid", fgColor=fill)
-        return cell
-
-    def setup(ws, heading, widths, subtitle):
-        for index, width in enumerate(widths, 1):
-            ws.column_dimensions[get_column_letter(index)].width = width
-        ws.sheet_view.showGridLines = False
-        ws.sheet_properties.pageSetUpPr.fitToPage = True
-        ws.page_setup.orientation = "landscape"
-        ws.page_setup.paperSize = ws.PAPERSIZE_A4
-        ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
-        ws.oddFooter.right.text = "Page &P"
-        merged(ws, 2, 1, len(widths), heading, 19, True, "FFFFFF", navy)
-        ws.row_dimensions[2].height = 32
-        merged(ws, 3, 1, len(widths), subtitle, 10, False, teal, soft)
-        ws.row_dimensions[3].height = 24
-
-    def section(ws, row, end, label):
-        merged(ws, row, 1, end, label, bold=True, color="FFFFFF", fill=teal)
-        ws.row_dimensions[row].height = 23
-
-    def table(ws, headers, rows, name, widths):
-        for index, label in enumerate(headers, 1):
-            cell = ws.cell(5, index, label)
-            cell.font = Font(bold=True, color="FFFFFF")
-            cell.fill = PatternFill("solid", fgColor=teal)
-        ws.row_dimensions[5].height = 22
-        ws.freeze_panes = "A6"
-        ws.print_title_rows = "1:5"
-        for row_index, values in enumerate(rows, 6):
+        for row_index, values in enumerate(rows, 2):
             lines = 1
-            for col, value in enumerate(values, 1):
-                cell = ws.cell(row_index, col, text_value(value))
-                cell.alignment = Alignment(wrap_text=True, vertical="top")
+            for column, value in enumerate(values, 1):
                 if isinstance(value, str):
-                    lines = max(lines, sum(max(1, len(wrap(line, max(8, int(widths[col - 1] * .86)))))
-                                           for line in value.splitlines()))
-            ws.row_dimensions[row_index].height = min(400, 16 * lines + 3)
-        if ws.max_row >= 6:
-            excel_table = Table(displayName=name, ref=f"A5:{get_column_letter(len(headers))}{ws.max_row}")
-            excel_table.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=True)
-            ws.add_table(excel_table)
+                    value = _spreadsheet_text(ILLEGAL_CHARACTERS_RE.sub("", value))[:32767]
+                    width = max(8, int(widths[column - 1] * .87))
+                    lines = max(lines, sum(max(1, len(wrap(line, width))) for line in value.splitlines()))
+                cell = sheet.cell(row_index, column, value)
+                cell.font = body_font
+                cell.alignment = Alignment(
+                    horizontal="right" if isinstance(value, (int, float)) else "left",
+                    wrap_text=True, vertical="top", indent=1,
+                )
+                if row_index % 2 == 0:
+                    cell.fill = band
+                if column in formats:
+                    cell.number_format = formats[column]
+                elif isinstance(value, datetime):
+                    cell.number_format = "dd mmm yyyy, hh:mm"
+                elif isinstance(value, date):
+                    cell.number_format = "dd mmm yyyy"
+            sheet.row_dimensions[row_index].height = min(400, 15 * lines + 4)
+
+        if sheet.max_row == 1:
+            sheet.auto_filter.ref = sheet.dimensions
         else:
-            merged(ws, 6, 1, len(widths), "No records", color=teal)
+            table = Table(displayName=name, ref=sheet.dimensions)
+            table.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=True)
+            sheet.add_table(table)
 
-    month = period_label(payload["month"])
-    overview = workbook.active
-    overview.title = "Management Overview"
-    setup(overview, TITLE, (25, 25, 25, 25), f"{INSTITUTE}  |  {month}")
-    overview.sheet_properties.tabColor = teal
-    section(overview, 5, 4, "Key figures")
-    for idx, key in enumerate(KEY_FIGURES, 1):
-        value = payload["totals"][key]
-        metric = "Not recorded" if value is None else value / 100 if key == "attendance_percent" else value
-        for rn, value, size in ((6, dict(METRICS)[key], 10), (7, metric, 16)):
-            cell = overview.cell(rn, idx, value)
-            cell.font = Font(name="Aptos", size=size, bold=True, color=navy)
-            cell.fill = PatternFill("solid", fgColor=soft)
-            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        if key in CURRENCY:
-            cell.number_format = MONEY_FORMAT
-        elif key == "attendance_percent":
-            cell.number_format = "0.0%"
-    overview.row_dimensions[6].height = 28
-    overview.row_dimensions[7].height = 30
-    section(overview, 9, 4, "Management findings")
-    for row_number, (topic, finding) in enumerate(payload["overview_sections"], 10):
-        label = overview.cell(row_number, 1, topic)
-        label.font = Font(name="Aptos", size=11, bold=True, color=teal)
-        label.alignment = Alignment(vertical="center", wrap_text=True, indent=1)
-        merged(overview, row_number, 2, 4, finding, fill=soft)
-        overview.row_dimensions[row_number].height = max(31, 16 * len(wrap(finding, 62)) + 9)
-    section(overview, 15, 4, "Report scope")
-    for row_number, note in enumerate(SCOPE, 16):
-        merged(overview, row_number, 1, 4, note, size=10)
-        overview.row_dimensions[row_number].height = 28
-    overview.print_area = "A1:D17"
-    overview.page_setup.fitToHeight = 1
-
-    widths = (45, 23, 16)
-    summary = workbook.create_sheet("Monthly Figures")
-    setup(summary, "Monthly Figures", widths, month)
+    summary = workbook.active
+    summary.title = "Monthly Summary"
+    summary.sheet_properties.tabColor = navy
     metrics = figures(payload)
-    table(summary, ("Metric", "Value", "Unit"), (
-        (label, value if value is not None else "Not recorded",
-         "INR" if key in CURRENCY else "%" if key == "attendance_percent" else "Count")
+    write_table(summary, ("Report month", "Metric", "Value", "Unit", "Scope", "Notes"),
+                (17, 42, 19, 12, 21, 24), (
+        (month, label, value / 100 if key == "attendance_percent" and value is not None else value,
+         _metric_unit(key),
+         "Current snapshot" if key in {"active_students", "active_teachers", "active_classes"} else "Selected month",
+         "Not recorded" if value is None else None)
         for key, label, value in metrics
-    ), "MonthlyFigures", widths)
-    for row_number, (key, _, value) in enumerate(metrics, 6):
+    ), "MonthlySummary", {1: "mmm yyyy"})
+    for row_number, (key, _, _) in enumerate(metrics, 2):
         if key in CURRENCY:
-            summary.cell(row_number, 2).number_format = MONEY_FORMAT
-        elif key == "attendance_percent" and value is not None:
-            summary.cell(row_number, 2, value / 100).number_format = "0.0%"
+            summary.cell(row_number, 3).number_format = MONEY_FORMAT
+        elif key == "attendance_percent":
+            summary.cell(row_number, 3).number_format = "0.0%"
 
-    date_fields = {"date", "admission_date"}
+    overview = workbook.create_sheet("Management Notes")
+    write_table(overview, ("Report month", "Topic", "Finding or action"), (17, 28, 86),
+                ((month, topic, finding) for topic, finding in _management_notes(payload)),
+                "ManagementNotes", {1: "mmm yyyy"})
+
     for index, (title, source, columns) in enumerate(REGISTERS, 1):
         sheet = workbook.create_sheet(title)
-        widths = tuple(width for _, _, width in columns)
-        setup(sheet, title, widths, "Current register" if source in SNAPSHOTS else month)
+        period_heading = "Fee month" if source == "payments" else "Report month"
+        headers = (period_heading, *(label for _, label, _ in columns))
+        widths = (17, *(width for _, _, width in columns))
+        formats = {1: "mmm yyyy"}
+        for col, (key, _, _) in enumerate(columns, 2):
+            if key in {"amount", "discount"}:
+                formats[col] = MONEY_FORMAT
 
         def values():
             for record in payload[source]:
-                row = []
+                row = [month]
                 for key, _, _ in columns:
                     value = record.get(key)
-                    if key in date_fields and value:
+                    if key in {"date", "admission_date"} and value:
                         value = datetime.fromisoformat(value) if len(value) > 10 else date.fromisoformat(value)
                     row.append(value)
                 yield row
 
-        table(sheet, [label for _, label, _ in columns], values(), f"Register{index}", widths)
-        for col, (key, _, _) in enumerate(columns, 1):
-            for row_number in range(6, 6 + len(payload[source])):
-                cell = sheet.cell(row_number, col)
-                if isinstance(cell.value, datetime):
-                    cell.number_format = "dd mmm yyyy, hh:mm"
-                elif isinstance(cell.value, date):
-                    cell.number_format = "dd mmm yyyy"
-                elif key in {"amount", "discount"}:
-                    cell.number_format = MONEY_FORMAT
+        write_table(sheet, headers, widths, values(), f"Register{index}", formats)
 
     output = io.BytesIO()
     workbook.save(output)
@@ -345,9 +323,9 @@ def export_pdf(payload):
     from reportlab.lib.units import mm
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
-    from reportlab.platypus import LongTable, PageBreak, Paragraph, SimpleDocTemplate, Spacer, TableStyle
+    from reportlab.platypus import Image, LongTable, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-    navy, teal, soft, ink = map(colors.HexColor, ("#18354A", "#16696B", "#EFF6F6", "#213646"))
+    navy, blue, gold, soft, ink = map(colors.HexColor, ("#0B1A30", "#004B87", "#9E6429", "#F0F4F8", "#202124"))
     font = "RMCTIReport"
     if font not in pdfmetrics.getRegisteredFontNames():
         pdfmetrics.registerFont(TTFont(font, str(Path(__file__).parent / "fonts" / "NotoSansBengali.ttf")))
@@ -360,7 +338,7 @@ def export_pdf(payload):
     width = document.width - 12  # Allow for both frame paddings.
     base = ParagraphStyle("ReportText", fontName=font, fontSize=9, leading=13, textColor=ink, shaping=True)
     title = ParagraphStyle("ReportTitle", parent=base, fontSize=25, leading=32, textColor=navy)
-    subtitle = ParagraphStyle("ReportSubtitle", parent=base, fontSize=10, textColor=teal)
+    subtitle = ParagraphStyle("ReportSubtitle", parent=base, fontSize=10, textColor=blue)
     heading = ParagraphStyle("ReportHeading", parent=base, fontSize=13, leading=18, textColor=navy,
                              spaceBefore=14, spaceAfter=6, keepWithNext=True)
     cell = ParagraphStyle("ReportCell", parent=base, fontSize=8.5, leading=12)
@@ -382,10 +360,10 @@ def export_pdf(payload):
         table = LongTable(cells, colWidths=[width * part / sum(proportions) for part in proportions],
                           repeatRows=header_row + 1, splitInRow=1, hAlign="LEFT")
         table.setStyle(TableStyle([
-            ("BACKGROUND", (0, header_row), (-1, header_row), teal),
+            ("BACKGROUND", (0, header_row), (-1, header_row), blue),
             ("ROWBACKGROUNDS", (0, header_row + 1), (-1, -1), [colors.white, soft]),
             ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("LINEBELOW", (0, header_row), (-1, header_row), 0.5, teal),
+            ("LINEBELOW", (0, header_row), (-1, header_row), 0.5, blue),
             ("LEFTPADDING", (0, 0), (-1, -1), 7),
             ("RIGHTPADDING", (0, 0), (-1, -1), 7),
             ("TOPPADDING", (0, 0), (-1, -1), 4),
@@ -395,7 +373,18 @@ def export_pdf(payload):
             table.setStyle(TableStyle([("SPAN", (0, 0), (-1, 0)), ("TOPPADDING", (0, 0), (-1, 0), 10)]))
         return table
 
-    story = [paragraph(INSTITUTE, subtitle), paragraph(TITLE, title), paragraph(month, subtitle),
+    logo_file = Path(__file__).resolve().parents[1] / "frontend" / "asset" / "rmcti-logo-128.webp"
+    brand_header = Table([[
+        Image(str(logo_file), width=20 * mm, height=20 * mm, kind="proportional"),
+        [paragraph(INSTITUTE, subtitle), paragraph(TITLE, title), paragraph(month, subtitle)],
+    ]], colWidths=(26 * mm, width - 26 * mm), hAlign="LEFT")
+    brand_header.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+    ]))
+    story = [brand_header,
              paragraph("Management overview", heading),
              report_table(("Area", "Findings and priorities"), payload["overview_sections"], (20, 80)),
              paragraph("Monthly figures", heading)]
@@ -438,12 +427,13 @@ def export_pdf(payload):
 
     def decorate(canvas, doc):
         canvas.saveState()
-        canvas.setStrokeColor(teal)
-        canvas.setLineWidth(1)
         edge = 15 * mm
         page_width, page_height = doc.pagesize
-        canvas.line(edge, page_height - 11 * mm, page_width - edge, page_height - 11 * mm)
-        canvas.setFillColor(teal)
+        canvas.setFillColor(navy)
+        canvas.rect(edge, page_height - 11 * mm, page_width - 2 * edge, 1.5, fill=1, stroke=0)
+        canvas.setFillColor(gold)
+        canvas.rect(edge, page_height - 11 * mm, 23 * mm, 1.5, fill=1, stroke=0)
+        canvas.setFillColor(blue)
         canvas.setFont(font, 8)
         canvas.drawString(edge, 8 * mm, f"RMCTI  |  {month}")
         canvas.drawRightString(page_width - edge, 8 * mm, f"Page {doc.page}")
