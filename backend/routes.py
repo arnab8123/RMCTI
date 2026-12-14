@@ -1655,10 +1655,13 @@ def _monthly_excel_records(month):
     def local_time(value):
         return (value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value).astimezone(ist).replace(tzinfo=None)
 
-    payments = (db.session.query(FeePayment.payment_date, FeePayment.fee_month, FeePayment.receipt_number,
-                                 Student.student_id, FeePayment.amount, FeePayment.discount_amount,
+    payments = (db.session.query(FeePayment.payment_date, FeePayment.fee_month,
+                                 func.coalesce(Receipt.receipt_number, FeePayment.receipt_number).label("receipt"),
+                                 Receipt.generated_at, Student.student_id, Student.name.label("student_name"),
+                                 FeePayment.amount, FeePayment.discount_amount,
                                  FeePayment.payment_method, Student.id.label("student_pk"))
         .join(Student, Student.id == FeePayment.student_id)
+        .outerjoin(Receipt, Receipt.fee_payment_id == FeePayment.id)
         .filter(FeePayment.payment_date >= start_utc, FeePayment.payment_date < end_utc)
         .order_by(FeePayment.payment_date, FeePayment.id).all())
     attendance = (db.session.query(Attendance.attendance_date, Student.student_id, Student.name.label("student_name"),
@@ -1685,10 +1688,17 @@ def _monthly_excel_records(month):
     enquiries = (db.session.query(Enquiry.created_at, Enquiry.id, Enquiry.status)
         .filter(Enquiry.created_at >= start_utc, Enquiry.created_at < end_utc)
         .order_by(Enquiry.created_at, Enquiry.id).all())
+    payment_records = []
+    for row in payments:
+        posted = local_time(row.payment_date)
+        payment_records.append((
+            posted.date(), posted.time(), row.fee_month.strftime("%Y-%m"),
+            row.student_id, row.student_name, row.amount, row.discount_amount, row.payment_method,
+            row.receipt, local_time(row.generated_at) if row.generated_at is not None else None,
+        ))
     return {
         "month": month,
-        "payments": [(local_time(posted), fee_month.strftime("%Y-%m"), receipt, student, amount, waive, method)
-                     for posted, fee_month, receipt, student, amount, waive, method, _ in payments],
+        "payments": payment_records,
         "attendance": [row[:-2] for row in attendance],
         "complaints": [row[:-2] for row in complaints],
         "enquiries": [(local_time(received), enquiry_id, status) for received, enquiry_id, status in enquiries],
