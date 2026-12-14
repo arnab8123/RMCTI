@@ -1511,19 +1511,11 @@ def _institute_report_payload(month, *, excel_detail=False):
         fee_credited=fee.get("credited", 0), partial_balance=fee.get("partial_balance", 0),
         late_fines=fee.get("fine", 0), paid_students=fee.get("paid_students", 0),
     )
-    try:
-        overview = institute_reports.generate_narrative(json.dumps(compact, sort_keys=True, ensure_ascii=False))
-        source = "Gemini"
-    except Exception as exc:
-        current_app.logger.info("Monthly narrative unavailable (%s)", type(exc).__name__)
-        overview = institute_reports.factual_narrative(compact)
-        source = "Built-in analysis"
-
-    payload = {"month": month, "summary": summary, "overview": "\n".join(f"{title} — {finding}" for title, finding in overview),
-        "overview_sections": overview, "overview_source": source,
+    payload = {"month": month, "summary": summary,
         "students": students, "teachers": teachers, "classes": classes, "payments": payments,
         "attendance_records": attendance_records, "complaints": complaints, "enquiries": enquiries,
         "totals": compact}
+    narrative_facts = compact
     if excel_detail:
         fee_balances = []
         for student in student_rows:
@@ -1531,12 +1523,36 @@ def _institute_report_payload(month, *, excel_detail=False):
             if not balance or balance["due"] <= 0:
                 continue
             fee_balances.append({
-                "student_id": student.student_id, "name": student.name, "student_status": student.status,
-                "base": balance["base"], "fines": max(Decimal("0.00"), balance["due"] - balance["base"]),
-                "due": balance["due"], "cash_paid": balance["cash_paid"], "waiver": balance["discount"],
-                "credited": balance["credited"], "balance": balance["balance"], "status": balance["status"],
+                "due": balance["due"], "credited": balance["credited"],
+                "balance": balance["balance"], "status": balance["status"],
             })
-        payload["fee_balances"] = fee_balances
+        completion_rows = (db.session.query(StudentClass.completed_at, StudentClass.completed_fee_periods)
+            .filter(or_(
+                and_(StudentClass.completed_at >= month_start_utc, StudentClass.completed_at < next_month_utc),
+                StudentClass.completed_fee_periods.is_not(None),
+            )).all())
+        completions = 0
+        for completed_at, archived in completion_rows:
+            dates = [date.fromisoformat(completed) for _, completed in archived or ()]
+            current = _enrollment_ist_date(completed_at)
+            if current:
+                dates.append(current)
+            completions += sum(period <= completed < next_period for completed in dates)
+        payload.update(fee_balances=fee_balances, course_completions=completions, prepared_on=today_ist())
+        leadership = institute_reports.leadership_summary(payload)
+        narrative_facts = {
+            **compact, "pending_fees": float(leadership["outstanding"]), "pending_students": leadership["owing"],
+            "admissions": leadership["admissions"], "course_completions": leadership["completions"],
+        }
+    try:
+        overview = institute_reports.generate_narrative(json.dumps(narrative_facts, sort_keys=True, ensure_ascii=False))
+        source = "Gemini"
+    except Exception as exc:
+        current_app.logger.info("Monthly narrative unavailable (%s)", type(exc).__name__)
+        overview = institute_reports.factual_narrative(narrative_facts)
+        source = "Built-in analysis"
+    payload.update(overview_sections=overview, overview_source=source,
+                   overview="\n".join(f"{title} — {finding}" for title, finding in overview))
     return payload
 
 

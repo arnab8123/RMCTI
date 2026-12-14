@@ -5,7 +5,7 @@ import json
 import re
 import time
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -63,11 +63,6 @@ REGISTERS = (
         ("active_teachers", "Active teachers", 17))),
 )
 SNAPSHOTS = {"students", "teachers", "classes"}
-EXCEL_REGISTER_COLUMNS = {
-    "students": (("course_count", "Active course count", 20),),
-    "teachers": (("joining_date", "Joining date", 19), ("experience", "Experience", 24)),
-    "classes": (("room", "Room", 17), ("capacity", "Student capacity", 20)),
-}
 
 
 @lru_cache(maxsize=48)
@@ -118,6 +113,11 @@ def factual_narrative(facts):
         f"The month recorded {facts['complaints']} complaints and {facts['enquiries']} website enquiries. "
         f"The current register has {facts['active_students']} active students and {facts['active_classes']} active classes."
     )
+    if "admissions" in facts:
+        admissions = "admission" if facts["admissions"] == 1 else "admissions"
+        completions = "course completion" if facts["course_completions"] == 1 else "course completions"
+        operations = (f"The institute recorded {facts['admissions']} {admissions} and "
+                      f"{facts['course_completions']} {completions}.")
     priorities = []
     if facts["pending_students"]:
         priorities.append("Review outstanding student balances.")
@@ -213,200 +213,223 @@ def export_csv(payload):
     return io.BytesIO(output.getvalue().encode("utf-8-sig"))
 
 
+def leadership_summary(payload):
+    """Aggregate the workbook's submission figures from recorded activity."""
+    totals = payload["totals"]
+    period = payload["month"] + "-"
+    admissions = sum((row.get("admission_date") or "").startswith(period) for row in payload["students"])
+    balances = payload.get("fee_balances", ())
+    marks = totals["attendance_present"] + totals["attendance_absent"]
+
+    coursework = {}
+    for mark in payload["attendance_records"]:
+        labels = (mark["course"], mark["batch"], mark["subject"])
+        row = coursework.setdefault(mark.get("class_id", labels), [labels, set(), set(), 0, 0])
+        row[1].add(mark["date"])
+        row[2].add(mark["student_id"])
+        row[3] += mark["status"] == "present"
+        row[4] += mark["status"] == "absent"
+    return {
+        "admissions": admissions,
+        "completions": payload.get("course_completions", 0),
+        "attendance_rate": totals["attendance_present"] / marks if marks else None,
+        "marks": marks,
+        "coursework": sorted(coursework.values(), key=lambda row: row[0]),
+        "outstanding": sum((row["balance"] for row in balances), Decimal("0.00")),
+        "owing": sum(row["balance"] > 0 for row in balances),
+        "billed": sum((row["due"] for row in balances), Decimal("0.00")),
+        "applied": sum((row["credited"] for row in balances), Decimal("0.00")),
+    }
+
+
 def export_excel(payload):
     from openpyxl import Workbook
     from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
-    from openpyxl.formatting.rule import CellIsRule
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.page import PageMargins
     from openpyxl.worksheet.table import Table, TableStyleInfo
 
+    totals = payload["totals"]
+    data = leadership_summary(payload)
+    date_label = period_label(payload["month"])
+    as_of = payload["prepared_on"]
+    snapshot = date.strftime(as_of, "%d %B %Y")
     workbook = Workbook()
+    workbook.remove(workbook.active)
     workbook.properties.creator = INSTITUTE
-    workbook.properties.title = f"{TITLE} | {period_label(payload['month'])}"
-    navy = "004B87"
-    band = PatternFill("solid", fgColor="F0F4F8")
-    body_font = Font(name="Aptos", size=11, color="202124")
-    month = date.fromisoformat(f"{payload['month']}-01")
+    workbook.properties.title = f"Monthly performance report | {date_label}"
+    navy, blue, gold, ink, pale = "0B1A30", "004B87", "9E6429", "202124", "F0F4F8"
+    percentage = "0.0%"
 
-    def write_table(sheet, headers, widths, rows, name, formats):
-        for column, (header, width) in enumerate(zip(headers, widths), 1):
-            cell = sheet.cell(1, column, header)
-            cell.font = Font(name="Aptos", size=11, bold=True, color="FFFFFF")
-            cell.fill = PatternFill("solid", fgColor=navy)
-            cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True, indent=1)
-            sheet.column_dimensions[get_column_letter(column)].width = width
-        sheet.row_dimensions[1].height = 31
-        sheet.freeze_panes = "A2"
+    def write_row(sheet, row, values, *, header=False, formats=None):
+        line_count = 1
+        for column, value in enumerate(values, 1):
+            if isinstance(value, str):
+                value = _spreadsheet_text(ILLEGAL_CHARACTERS_RE.sub("", value))
+                width = max(10, int(sheet.column_dimensions[get_column_letter(column)].width * .78))
+                line_count = max(line_count, sum(max(1, len(wrap(line, width))) for line in value.splitlines()))
+            cell = sheet.cell(row, column, value)
+            cell.font = Font(name="Aptos", size=11, bold=header, color="FFFFFF" if header else ink)
+            cell.alignment = Alignment(horizontal="right" if isinstance(value, (int, float, Decimal)) else "left",
+                                       vertical="center", wrap_text=True, indent=1)
+            if header or row % 2 == 0:
+                cell.fill = PatternFill("solid", fgColor=blue if header else pale)
+            if formats and column in formats:
+                cell.number_format = formats[column]
+        sheet.row_dimensions[row].height = max(22, 14 * line_count + 7)
+
+    def banner(sheet, row, text, size, fg, bg=None):
+        sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=sheet.max_column)
+        cell = sheet.cell(row, 1, text)
+        cell.font = Font(name="Aptos", size=size, bold=True, color=fg)
+        cell.alignment = Alignment(vertical="center", indent=1)
+        if bg:
+            for col in range(1, sheet.max_column + 1):
+                sheet.cell(row, col).fill = PatternFill("solid", fgColor=bg)
+        sheet.row_dimensions[row].height = size + 12
+
+    def sheet_for(name, widths):
+        sheet = workbook.create_sheet(name)
+        # Materialize the last cell so the title spans the same width as the data.
+        sheet.cell(1, len(widths))
+        for index, width in enumerate(widths, 1):
+            sheet.column_dimensions[get_column_letter(index)].width = width
+        banner(sheet, 1, INSTITUTE, 11, gold)
+        banner(sheet, 2, name, 20, "FFFFFF", navy)
+        banner(sheet, 3, f"{date_label}  |  Records as of {snapshot}", 10, blue, pale)
+        sheet.freeze_panes = "A5"
         sheet.sheet_view.showGridLines = False
-
-        for row_index, values in enumerate(rows, 2):
-            lines = 1
-            for column, value in enumerate(values, 1):
-                if isinstance(value, str):
-                    value = _spreadsheet_text(ILLEGAL_CHARACTERS_RE.sub("", value))[:32767]
-                    width = max(8, int(widths[column - 1] * .87))
-                    lines = max(lines, sum(max(1, len(wrap(line, width))) for line in value.splitlines()))
-                cell = sheet.cell(row_index, column, value)
-                cell.font = body_font
-                cell.alignment = Alignment(
-                    horizontal="right" if isinstance(value, (int, float, Decimal)) else "left",
-                    wrap_text=True, vertical="top", indent=1,
-                )
-                if row_index % 2 == 0:
-                    cell.fill = band
-                if column in formats:
-                    cell.number_format = formats[column]
-                elif isinstance(value, datetime):
-                    cell.number_format = "dd mmm yyyy, hh:mm"
-                elif isinstance(value, date):
-                    cell.number_format = "dd mmm yyyy"
-            sheet.row_dimensions[row_index].height = min(400, 15 * lines + 4)
-
-        if sheet.max_row == 1:
-            sheet.auto_filter.ref = sheet.dimensions
-        else:
-            table = Table(displayName=name, ref=sheet.dimensions)
-            table.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=True)
-            sheet.add_table(table)
-
-    summary = workbook.active
-    summary.title = "Monthly Summary"
-    summary.sheet_properties.tabColor = navy
-    metrics = figures(payload)
-    write_table(summary, ("Report month", "Metric", "Value", "Unit", "Scope", "Notes"),
-                (17, 42, 19, 12, 21, 24), (
-        (month, label, value / 100 if key == "attendance_percent" and value is not None else value,
-         _metric_unit(key),
-         "Current snapshot" if key in {"active_students", "active_teachers", "active_classes"} else "Selected month",
-         "Not recorded" if value is None else None)
-        for key, label, value in metrics
-    ), "MonthlySummary", {1: "mmm yyyy"})
-    for row_number, (key, _, _) in enumerate(metrics, 2):
-        if key in CURRENCY:
-            summary.cell(row_number, 3).number_format = MONEY_FORMAT
-        elif key == "attendance_percent":
-            summary.cell(row_number, 3).number_format = "0.0%"
-
-    overview = workbook.create_sheet("Management Notes")
-    workbook_notes = [
-        *_management_notes(payload),
-        ("Fee balance scope", "Student Fee Balances includes billed students with any current status. "
-         "Outstanding fees in Monthly Summary cover currently active students."),
-        ("Attendance coverage", "The attendance tables show recorded marks for the selected month. "
-         "They exclude classes and students with no recorded marks."),
-    ]
-    write_table(overview, ("Report month", "Topic", "Finding or action"), (17, 28, 86),
-                ((month, topic, finding) for topic, finding in workbook_notes),
-                "ManagementNotes", {1: "mmm yyyy"})
-
-    def detail_sheet(title, table_name, headers, widths, rows, *, period_heading="Report month", formats=None):
-        sheet = workbook.create_sheet(title)
-        write_table(sheet, (period_heading, *headers), (17, *widths),
-                    ((month, *row) for row in rows), table_name, {1: "mmm yyyy", **(formats or {})})
+        sheet.sheet_properties.tabColor = blue
+        sheet.sheet_properties.pageSetUpPr.fitToPage = True
+        sheet.page_setup.orientation = "landscape"
+        sheet.page_setup.paperSize = sheet.PAPERSIZE_A4
+        sheet.page_setup.fitToWidth = 1
+        sheet.page_setup.fitToHeight = 0 if name == "Academic Activity" else 1
+        sheet.page_margins = PageMargins(left=.28, right=.28, top=.34, bottom=.4, header=.1, footer=.16)
+        sheet.print_title_rows = "1:3"
+        sheet.oddFooter.left.text = f"RMCTI | {date_label}"
+        sheet.oddFooter.right.text = "Page &P"
         return sheet
 
-    fee_status = {"PAID": "Paid", "PARTIAL": "Part paid", "DUE": "Due"}
-    balances = sorted(payload.get("fee_balances", ()), key=lambda row: (-row["balance"], row["name"].casefold()))
-    balance_sheet = detail_sheet(
-        "Student Fee Balances", "StudentFeeBalances",
-        ("Student ID", "Student", "Student status", "Base fee", "Late fines", "Total billed",
-         "Cash applied", "Waiver applied", "Total credited", "Outstanding", "Payment status"),
-        (17, 29, 17, 16, 16, 17, 17, 17, 18, 18, 18),
-        ((row["student_id"], row["name"], row["student_status"].title(), row["base"], row["fines"],
-          row["due"], row["cash_paid"], row["waiver"], row["credited"], row["balance"],
-          fee_status.get(row["status"], row["status"])) for row in balances),
-        period_heading="Fee month", formats=dict.fromkeys(range(5, 12), MONEY_FORMAT),
-    )
-    if balance_sheet.max_row > 1:
-        balance_sheet.conditional_formatting.add(f"K2:K{balance_sheet.max_row}", CellIsRule(
-            operator="greaterThan", formula=["0"],
-            font=Font(color="9C2020", bold=True), fill=PatternFill("solid", fgColor="FFF0EF"),
-        ))
+    def block(sheet, start, title, headers, rows, *, name=None):
+        banner(sheet, start, title, 12, blue)
+        write_row(sheet, start + 1, headers, header=True)
+        end = start + 1
+        for end, values in enumerate(rows, start + 2):
+            write_row(sheet, end, values)
+        if name and end > start + 1:
+            table = Table(displayName=name, ref=f"A{start + 1}:{get_column_letter(len(headers))}{end}")
+            table.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=True)
+            sheet.add_table(table)
+        return end + 2
 
+    def metric_block(sheet, start, title, rows):
+        end = block(sheet, start, title, ("Indicator", "Result", "Basis or follow-up"),
+                    ((label, value, note) for label, value, _, note in rows))
+        for row, (_, _, fmt, _) in enumerate(rows, start + 2):
+            if fmt:
+                sheet.cell(row, 2).number_format = fmt
+        if sheet.max_column > 3:
+            note_width = sum(sheet.column_dimensions[get_column_letter(col)].width
+                             for col in range(3, sheet.max_column + 1))
+            for row in range(start + 1, end - 1):
+                sheet.merge_cells(start_row=row, start_column=3, end_row=row, end_column=sheet.max_column)
+                sheet.row_dimensions[row].height = max(22, 14 * len(wrap(sheet.cell(row, 3).value, int(note_width * .78))) + 7)
+        return end
+
+    summary = sheet_for("Monthly Performance Report", (34, 22, 65))
+    class_count = len(data["coursework"])
+    attendance_note = (f"{data['marks']:,} attendance marks across {class_count:,} "
+                       f"{'class' if class_count == 1 else 'classes'}.")
+    outstanding_note = (f"{data['owing']:,} {'student has' if data['owing'] == 1 else 'students have'} "
+                        "a balance for this fee month.")
+    next_row = metric_block(summary, 5, "Key results", [
+        ("New admissions", data["admissions"], None, "Admission dates within the reporting month."),
+        ("Course completions", data["completions"], None, "Recorded course completions during the month."),
+        ("Attendance rate", data["attendance_rate"] if data["marks"] else "Not recorded", percentage,
+         attendance_note),
+        ("Fees received", totals["fee_collected"], MONEY_FORMAT, "Payments allocated to the selected fee month."),
+        ("Outstanding fees", data["outstanding"], MONEY_FORMAT, outstanding_note),
+        ("Unresolved complaints", totals["open_complaints"], None, "Complaints received in the reporting month and still open or in progress."),
+        ("New enquiries to review", totals["new_enquiries"], None, "Enquiries received in the reporting month and still marked new."),
+    ])
+    banner(summary, next_row, "Management assessment and priorities", 12, blue)
+    for row_num, (topic, finding) in enumerate(payload["overview_sections"], next_row + 1):
+        if ATTRIBUTION.search(finding):
+            continue
+        summary.merge_cells(start_row=row_num, start_column=2, end_row=row_num, end_column=3)
+        write_row(summary, row_num, (topic, finding))
+        summary.row_dimensions[row_num].height = max(28, 14 * len(wrap(finding, 75)) + 11)
+
+    finance = sheet_for("Finance", (35, 23, 65, 20))
+    balances = payload.get("fee_balances", ())
+    next_row = metric_block(finance, 5, "Fee balances for the reporting month", [
+        ("Total billed", data["billed"], MONEY_FORMAT, "Base fees and assessed late fines for billed students."),
+        ("Credits applied", data["applied"], MONEY_FORMAT, "Receipts and waivers applied against those bills."),
+        ("Outstanding fees", data["outstanding"], MONEY_FORMAT, "Remaining balance across all billed students."),
+        ("Students billed", len(balances), None, "Includes students whose current status is inactive."),
+        ("Paid in full", sum(row["status"] == "PAID" for row in balances), None, "Billed students with a zero balance."),
+        ("Part paid", sum(row["status"] == "PARTIAL" for row in balances), None, "Billed students with some credit and an outstanding balance."),
+        ("Unpaid", sum(row["status"] == "DUE" for row in balances), None, "Billed students with no credit applied."),
+    ])
+    next_row = metric_block(finance, next_row, "Payments and waivers posted", [
+        ("Money received", totals["fee_collected"], MONEY_FORMAT, "Fees received against this fee month, including payments posted on other dates."),
+        ("Waivers recorded", totals["fee_discounts"], MONEY_FORMAT, "Concessions recorded against this fee month."),
+        ("Total received and waived", totals["fee_credited"], MONEY_FORMAT, "Receipts plus waivers recorded. Applied credits are capped at each bill."),
+    ])
     payments_by_method = defaultdict(lambda: [0, Decimal("0.00"), Decimal("0.00")])
     for payment in payload["payments"]:
         item = payments_by_method[payment.get("method") or "Unknown"]
         item[0] += 1
         item[1] += Decimal(str(payment.get("amount") or 0))
         item[2] += Decimal(str(payment.get("discount") or 0))
-    detail_sheet(
-        "Payments by Method", "PaymentsByMethod",
-        ("Payment method", "Transactions", "Money received", "Discounts and waivers", "Total posted"),
-        (24, 16, 21, 24, 20),
-        (("UPI" if method == "upi" else method.replace("_", " ").title(),
-          count, received, waived, received + waived)
-         for method, (count, received, waived) in sorted(payments_by_method.items())),
-        period_heading="Fee month", formats=dict.fromkeys((4, 5, 6), MONEY_FORMAT),
-    )
+    end = block(finance, next_row, "Collections by payment method",
+                ("Payment method", "Transactions", "Money received", "Waivers"),
+                (("UPI" if method == "upi" else method.replace("_", " ").title(), *values)
+                 for method, values in sorted(payments_by_method.items())), name="PaymentMethods")
+    for row_index in range(next_row + 2, end - 1):
+        for col in (3, 4):
+            finance.cell(row_index, col).number_format = MONEY_FORMAT
+    if not payments_by_method:
+        write_row(finance, end - 1, ("No payments posted against this fee month",))
 
-    course_attendance = {}
-    student_attendance = {}
-    for mark in payload["attendance_records"]:
-        course = (mark["course"], mark["batch"], mark["subject"])
-        class_key = mark.get("class_id", course)
-        course_row = course_attendance.setdefault(class_key, [course, set(), set(), 0, 0])
-        student_key = (class_key, mark["student_id"])
-        student_row = student_attendance.setdefault(student_key, [
-            (mark["student_id"], mark["student"], *course), set(), set(), 0, 0,
-        ])
-        for row in (course_row, student_row):
-            row[1].add(mark["date"])
-            row[2].add(mark["student_id"])
-            row[3] += mark["status"] == "present"
-            row[4] += mark["status"] == "absent"
+    academic = sheet_for("Academic Activity", (30, 16, 22, 15, 15, 14, 14, 16))
+    next_row = metric_block(academic, 5, "Attendance coverage", [
+        ("Classes with recorded marks", len(data["coursework"]), None, "Includes classes with at least one attendance entry in the month."),
+        ("Present marks", totals["attendance_present"], None, "Present marks recorded during the month."),
+        ("Absent marks", totals["attendance_absent"], None, "Absent marks recorded during the month."),
+        ("Overall attendance", data["attendance_rate"] if data["marks"] else "Not recorded", percentage, "Present marks divided by all present and absent marks."),
+    ])
+    end = block(academic, next_row, "Attendance by course and batch",
+                ("Course", "Batch", "Subject", "Days marked", "Students marked", "Present", "Absent", "Attendance"),
+                ((*labels, len(days), len(students), present, absent, present / (present + absent) if present + absent else None)
+                 for labels, days, students, present, absent in data["coursework"]), name="CourseAttendance")
+    for row_index in range(next_row + 2, end - 1):
+        academic.cell(row_index, 8).number_format = percentage
+    if not data["coursework"]:
+        write_row(academic, end - 1, ("No attendance recorded for the month",))
 
-    def attendance_totals(rows, *, by_course):
-        for labels, dates, students_marked, present, absent in sorted(rows, key=lambda row: row[0]):
-            total = present + absent
-            counts = (len(dates), len(students_marked)) if by_course else (len(dates),)
-            yield (*labels, *counts, present, absent, total, present / total if total else None)
+    operations = sheet_for("Admissions and Operations", (36, 20, 68))
+    next_row = metric_block(operations, 5, "Admissions and course outcomes", [
+        ("New admissions", data["admissions"], None, "Students whose admission date falls in the reporting month."),
+        ("Course completions", data["completions"], None, "A student may complete more than one course in the month."),
+    ])
+    next_row = metric_block(operations, next_row, "Service requests received this month", [
+        ("Complaints received", totals["complaints"], None, "All complaints lodged during the reporting month."),
+        ("Complaints resolved", totals["complaints"] - totals["open_complaints"], None, "From this month's complaints, resolved as of the report date."),
+        ("Complaints still open", totals["open_complaints"], None, "From this month's complaints, open or in progress as of the report date."),
+        ("Enquiries received", totals["enquiries"], None, "All enquiries submitted through the website in the reporting month."),
+        ("Enquiries awaiting review", totals["new_enquiries"], None, "From this month's enquiries, still marked new as of the report date."),
+    ])
+    metric_block(operations, next_row, "Current institute size", [
+        ("Active students", totals["active_students"], None, f"Current register as of {snapshot}."),
+        ("Active teachers", totals["active_teachers"], None, f"Current register as of {snapshot}."),
+        ("Active classes", totals["active_classes"], None, f"Current register as of {snapshot}."),
+    ])
 
-    detail_sheet(
-        "Attendance by Course", "CourseAttendance",
-        ("Course", "Batch", "Subject", "Days recorded", "Students marked", "Present", "Absent", "Total marks", "Attendance rate"),
-        (29, 16, 23, 18, 19, 14, 14, 16, 19),
-        attendance_totals(course_attendance.values(), by_course=True), formats={10: "0.0%"},
-    )
-    detail_sheet(
-        "Attendance by Student", "StudentAttendance",
-        ("Student ID", "Student", "Course", "Batch", "Subject", "Days recorded", "Present", "Absent", "Total marks", "Attendance rate"),
-        (17, 27, 29, 15, 23, 18, 14, 14, 16, 19),
-        attendance_totals(student_attendance.values(), by_course=False), formats={11: "0.0%"},
-    )
-    admission_rows = [
-        (date.fromisoformat(row["admission_date"]), row["student_id"], row["name"], row["status"], row["courses"])
-        for row in payload["students"] if (row.get("admission_date") or "").startswith(payload["month"] + "-")
-    ]
-    detail_sheet(
-        "New Admissions", "NewAdmissions",
-        ("Admission date", "Student ID", "Student", "Current status", "Current courses"),
-        (20, 18, 29, 18, 54), sorted(admission_rows),
-    )
-
-    for index, (title, source, columns) in enumerate(REGISTERS, 1):
-        columns += EXCEL_REGISTER_COLUMNS.get(source, ())
-        sheet = workbook.create_sheet(title)
-        period_heading = "Fee month" if source == "payments" else "Report month"
-        headers = (period_heading, *(label for _, label, _ in columns))
-        widths = (17, *(width for _, _, width in columns))
-        formats = {1: "mmm yyyy"}
-        for col, (key, _, _) in enumerate(columns, 2):
-            if key in {"amount", "discount"}:
-                formats[col] = MONEY_FORMAT
-
-        def values():
-            for record in payload[source]:
-                row = [month]
-                for key, _, _ in columns:
-                    value = record.get(key)
-                    if key in {"date", "admission_date", "joining_date"} and value:
-                        value = datetime.fromisoformat(value) if len(value) > 10 else date.fromisoformat(value)
-                    row.append(value)
-                yield row
-
-        write_table(sheet, headers, widths, values(), f"Register{index}", formats)
-
+    for sheet in workbook:
+        sheet.print_area = sheet.dimensions
     output = io.BytesIO()
     workbook.save(output)
     output.seek(0)
