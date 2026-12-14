@@ -208,6 +208,7 @@ def export_csv(payload):
 def export_excel(payload):
     from openpyxl import Workbook
     from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+    from openpyxl.utils import get_column_letter
 
     worksheets = (
         ("Payments", "payments", ("Payment date and time (IST)", "Fee month", "Receipt number",
@@ -225,6 +226,9 @@ def export_excel(payload):
     workbook.properties.title = f"{TITLE} | {period_label(payload['month'])}"
     for title, key, headers in worksheets:
         sheet = workbook.create_sheet(title)
+        for column, header in enumerate(headers, 1):
+            # Make the plain column labels readable at the default zoom.
+            sheet.column_dimensions[get_column_letter(column)].width = len(header) + 3
         sheet.append(headers)
         for row in payload[key]:
             sheet.append([
