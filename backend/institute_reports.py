@@ -4,7 +4,9 @@ import io
 import json
 import re
 import time
+from collections import defaultdict
 from datetime import date, datetime
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from textwrap import wrap
@@ -61,6 +63,11 @@ REGISTERS = (
         ("active_teachers", "Active teachers", 17))),
 )
 SNAPSHOTS = {"students", "teachers", "classes"}
+EXCEL_REGISTER_COLUMNS = {
+    "students": (("course_count", "Active course count", 20),),
+    "teachers": (("joining_date", "Joining date", 19), ("experience", "Experience", 24)),
+    "classes": (("room", "Room", 17), ("capacity", "Student capacity", 20)),
+}
 
 
 @lru_cache(maxsize=48)
@@ -209,6 +216,7 @@ def export_csv(payload):
 def export_excel(payload):
     from openpyxl import Workbook
     from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+    from openpyxl.formatting.rule import CellIsRule
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
     from openpyxl.worksheet.table import Table, TableStyleInfo
@@ -228,7 +236,7 @@ def export_excel(payload):
             cell.fill = PatternFill("solid", fgColor=navy)
             cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True, indent=1)
             sheet.column_dimensions[get_column_letter(column)].width = width
-        sheet.row_dimensions[1].height = 26
+        sheet.row_dimensions[1].height = 31
         sheet.freeze_panes = "A2"
         sheet.sheet_view.showGridLines = False
 
@@ -242,7 +250,7 @@ def export_excel(payload):
                 cell = sheet.cell(row_index, column, value)
                 cell.font = body_font
                 cell.alignment = Alignment(
-                    horizontal="right" if isinstance(value, (int, float)) else "left",
+                    horizontal="right" if isinstance(value, (int, float, Decimal)) else "left",
                     wrap_text=True, vertical="top", indent=1,
                 )
                 if row_index % 2 == 0:
@@ -281,11 +289,103 @@ def export_excel(payload):
             summary.cell(row_number, 3).number_format = "0.0%"
 
     overview = workbook.create_sheet("Management Notes")
+    workbook_notes = [
+        *_management_notes(payload),
+        ("Fee balance scope", "Student Fee Balances includes billed students with any current status. "
+         "Outstanding fees in Monthly Summary cover currently active students."),
+        ("Attendance coverage", "The attendance tables show recorded marks for the selected month. "
+         "They exclude classes and students with no recorded marks."),
+    ]
     write_table(overview, ("Report month", "Topic", "Finding or action"), (17, 28, 86),
-                ((month, topic, finding) for topic, finding in _management_notes(payload)),
+                ((month, topic, finding) for topic, finding in workbook_notes),
                 "ManagementNotes", {1: "mmm yyyy"})
 
+    def detail_sheet(title, table_name, headers, widths, rows, *, period_heading="Report month", formats=None):
+        sheet = workbook.create_sheet(title)
+        write_table(sheet, (period_heading, *headers), (17, *widths),
+                    ((month, *row) for row in rows), table_name, {1: "mmm yyyy", **(formats or {})})
+        return sheet
+
+    fee_status = {"PAID": "Paid", "PARTIAL": "Part paid", "DUE": "Due"}
+    balances = sorted(payload.get("fee_balances", ()), key=lambda row: (-row["balance"], row["name"].casefold()))
+    balance_sheet = detail_sheet(
+        "Student Fee Balances", "StudentFeeBalances",
+        ("Student ID", "Student", "Student status", "Base fee", "Late fines", "Total billed",
+         "Cash applied", "Waiver applied", "Total credited", "Outstanding", "Payment status"),
+        (17, 29, 17, 16, 16, 17, 17, 17, 18, 18, 18),
+        ((row["student_id"], row["name"], row["student_status"].title(), row["base"], row["fines"],
+          row["due"], row["cash_paid"], row["waiver"], row["credited"], row["balance"],
+          fee_status.get(row["status"], row["status"])) for row in balances),
+        period_heading="Fee month", formats=dict.fromkeys(range(5, 12), MONEY_FORMAT),
+    )
+    if balance_sheet.max_row > 1:
+        balance_sheet.conditional_formatting.add(f"K2:K{balance_sheet.max_row}", CellIsRule(
+            operator="greaterThan", formula=["0"],
+            font=Font(color="9C2020", bold=True), fill=PatternFill("solid", fgColor="FFF0EF"),
+        ))
+
+    payments_by_method = defaultdict(lambda: [0, Decimal("0.00"), Decimal("0.00")])
+    for payment in payload["payments"]:
+        item = payments_by_method[payment.get("method") or "Unknown"]
+        item[0] += 1
+        item[1] += Decimal(str(payment.get("amount") or 0))
+        item[2] += Decimal(str(payment.get("discount") or 0))
+    detail_sheet(
+        "Payments by Method", "PaymentsByMethod",
+        ("Payment method", "Transactions", "Money received", "Discounts and waivers", "Total posted"),
+        (24, 16, 21, 24, 20),
+        (("UPI" if method == "upi" else method.replace("_", " ").title(),
+          count, received, waived, received + waived)
+         for method, (count, received, waived) in sorted(payments_by_method.items())),
+        period_heading="Fee month", formats=dict.fromkeys((4, 5, 6), MONEY_FORMAT),
+    )
+
+    course_attendance = {}
+    student_attendance = {}
+    for mark in payload["attendance_records"]:
+        course = (mark["course"], mark["batch"], mark["subject"])
+        class_key = mark.get("class_id", course)
+        course_row = course_attendance.setdefault(class_key, [course, set(), set(), 0, 0])
+        student_key = (class_key, mark["student_id"])
+        student_row = student_attendance.setdefault(student_key, [
+            (mark["student_id"], mark["student"], *course), set(), set(), 0, 0,
+        ])
+        for row in (course_row, student_row):
+            row[1].add(mark["date"])
+            row[2].add(mark["student_id"])
+            row[3] += mark["status"] == "present"
+            row[4] += mark["status"] == "absent"
+
+    def attendance_totals(rows, *, by_course):
+        for labels, dates, students_marked, present, absent in sorted(rows, key=lambda row: row[0]):
+            total = present + absent
+            counts = (len(dates), len(students_marked)) if by_course else (len(dates),)
+            yield (*labels, *counts, present, absent, total, present / total if total else None)
+
+    detail_sheet(
+        "Attendance by Course", "CourseAttendance",
+        ("Course", "Batch", "Subject", "Days recorded", "Students marked", "Present", "Absent", "Total marks", "Attendance rate"),
+        (29, 16, 23, 18, 19, 14, 14, 16, 19),
+        attendance_totals(course_attendance.values(), by_course=True), formats={10: "0.0%"},
+    )
+    detail_sheet(
+        "Attendance by Student", "StudentAttendance",
+        ("Student ID", "Student", "Course", "Batch", "Subject", "Days recorded", "Present", "Absent", "Total marks", "Attendance rate"),
+        (17, 27, 29, 15, 23, 18, 14, 14, 16, 19),
+        attendance_totals(student_attendance.values(), by_course=False), formats={11: "0.0%"},
+    )
+    admission_rows = [
+        (date.fromisoformat(row["admission_date"]), row["student_id"], row["name"], row["status"], row["courses"])
+        for row in payload["students"] if (row.get("admission_date") or "").startswith(payload["month"] + "-")
+    ]
+    detail_sheet(
+        "New Admissions", "NewAdmissions",
+        ("Admission date", "Student ID", "Student", "Current status", "Current courses"),
+        (20, 18, 29, 18, 54), sorted(admission_rows),
+    )
+
     for index, (title, source, columns) in enumerate(REGISTERS, 1):
+        columns += EXCEL_REGISTER_COLUMNS.get(source, ())
         sheet = workbook.create_sheet(title)
         period_heading = "Fee month" if source == "payments" else "Report month"
         headers = (period_heading, *(label for _, label, _ in columns))
@@ -300,7 +400,7 @@ def export_excel(payload):
                 row = [month]
                 for key, _, _ in columns:
                     value = record.get(key)
-                    if key in {"date", "admission_date"} and value:
+                    if key in {"date", "admission_date", "joining_date"} and value:
                         value = datetime.fromisoformat(value) if len(value) > 10 else date.fromisoformat(value)
                     row.append(value)
                 yield row

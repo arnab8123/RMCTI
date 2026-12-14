@@ -1689,20 +1689,23 @@ const Page = (() => {
     if(monthInput)monthInput.innerHTML=monthNames.map((name,i)=>`<option value="${String(i+1).padStart(2,'0')}">${name}</option>`).join('');
     if(yearInput){const firstYear=2019,lastYear=Math.max(current[0]+1,2026);yearInput.innerHTML=Array.from({length:lastYear-firstYear+1},(_,i)=>firstYear+i).map(y=>`<option value="${y}">${y}</option>`).join('');yearInput.value=String(current[0]);}
     if(monthInput)monthInput.value=String(current[1]).padStart(2,'0');
+    const pdfButton = q('[data-report-export-pdf]');
+    const excelButton = q('[data-report-export-xlsx]');
+    const downloadButtons = [pdfButton, excelButton].filter(Boolean);
     let latest=null,renderSerial=0;
     const selectedMonth=()=>`${yearInput?.value||current[0]}-${monthInput?.value||String(current[1]).padStart(2,'0')}`;
     const rows=(list,renderRow,cols,label)=>list?.length?list.map(renderRow).join(''):tableEmpty(cols,label);
     const render = async () => {
       const serial=++renderSerial,month=selectedMonth();
       latest=null;
-      [q('[data-report-export-pdf]'),q('[data-report-export-csv]'),q('[data-report-export-xlsx]')].forEach(button=>{if(button)button.disabled=true});
+      downloadButtons.forEach(button => { button.disabled = true; });
       try {
         [summary,attendanceBody,teacherBody,q('[data-report-payments]'),q('[data-report-attendance-detail]'),q('[data-report-students]'),q('[data-report-teachers-full]'),q('[data-report-classes]'),q('[data-report-complaints]'),q('[data-report-enquiries]')].forEach(el=>{if(el)el.innerHTML=el===summary?'<div class="loading">Loading institute report…</div>':'<tr><td colspan="8" class="loading">Loading institute report…</td></tr>'});
         const aiSource=q('[data-report-ai-source]'),aiSummary=q('[data-report-ai-summary]');if(aiSource)aiSource.textContent='Preparing report…';if(aiSummary)aiSummary.textContent='Generating institute overview…';
         const d = await Api.get('/admin/reports/full', { month });
         if(serial!==renderSerial)return null;
         latest=d;
-        [q('[data-report-export-pdf]'),q('[data-report-export-csv]'),q('[data-report-export-xlsx]')].forEach(button=>{if(button)button.disabled=false});
+        downloadButtons.forEach(button => { button.disabled = false; });
         const report=d.summary||{},f=report.fees||{};
         if (monthLabel) {
           const [yy,mm]=month.split('-').map(Number),dt = new Date(yy,mm-1,1);
@@ -1749,7 +1752,7 @@ const Page = (() => {
         U.toast(e.message || 'Could not load report', 'error');
         fill(summary, '<div class="empty-card"><b>Report unavailable</b><span>Try another month or refresh the page.</span></div>');
         const aiSummary=q('[data-report-ai-summary]');if(aiSummary)aiSummary.textContent='Report analysis is unavailable until report data can be loaded.';
-        [q('[data-report-export-pdf]'),q('[data-report-export-csv]'),q('[data-report-export-xlsx]')].forEach(button=>{if(button)button.disabled=true});
+        downloadButtons.forEach(button => { button.disabled = true; });
         return null;
       }
     };
@@ -1764,7 +1767,7 @@ const Page = (() => {
         const response = await fetch(`${API}/admin/reports/export.${kind}?month=${encodeURIComponent(month)}`, {
           credentials: 'include', cache: 'no-store',
         });
-        const mime = {pdf: 'application/pdf', csv: 'text/csv',
+        const mime = {pdf: 'application/pdf',
           xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}[kind];
         if (!response.ok || !response.headers.get('Content-Type')?.startsWith(mime)) {
           const error = await response.json().catch(() => ({}));
@@ -1786,10 +1789,8 @@ const Page = (() => {
         button.textContent = label;
       }
     };
-    q('[data-report-export-csv]')?.addEventListener('click',e=>downloadReport('csv',e.currentTarget));
-    q('[data-report-export-xlsx]')?.addEventListener('click',e=>downloadReport('xlsx',e.currentTarget));
-    q('[data-report-export-pdf]')?.addEventListener('click',e=>downloadReport('pdf',e.currentTarget));
-    q('[data-report-print]')?.addEventListener('click', () => window.print());
+    excelButton?.addEventListener('click',e=>downloadReport('xlsx',e.currentTarget));
+    pdfButton?.addEventListener('click',e=>downloadReport('pdf',e.currentTarget));
     await render();
   }
 

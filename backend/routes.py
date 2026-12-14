@@ -1319,6 +1319,10 @@ def admin_report_summary():
         month = date.fromisoformat(raw_month + "-01")
     except ValueError:
         return err("Invalid month. Use YYYY-MM")
+    return ok(_institute_month_summary(month))
+
+
+def _institute_month_summary(month, active_students=None, balances_by_student=None):
     next_month = (month + timedelta(days=32)).replace(day=1)
 
     collection = (db.session.query(func.coalesce(func.sum(FeePayment.amount), 0))
@@ -1327,13 +1331,16 @@ def admin_report_summary():
         .filter(FeePayment.fee_month == month).scalar()) or Decimal("0.00")
     credited_total = collection + discount_total
 
-    active_students = Student.query.filter_by(status="active").all()
-    balances_by_student = _fee_month_balances_bulk([x.id for x in active_students])
+    if active_students is None:
+        active_students = Student.query.filter_by(status="active").all()
+    if balances_by_student is None:
+        balances_by_student = _fee_month_balances_bulk([x.id for x in active_students])
     pending_amount = Decimal("0.00")
     pending_count = 0
     fine_amount = Decimal("0.00")
     paid_count = 0
     partial_count = 0
+    partial_balance = Decimal("0.00")
     for student in active_students:
         current = next((x for x in balances_by_student.get(student.id, []) if x["month"] == month), None)
         if not current or current["due"] <= Decimal("0.00"):
@@ -1347,6 +1354,7 @@ def admin_report_summary():
             fine_amount += max(Decimal("0.00"), current["due"] - current["base"])
             if current["status"] == "PARTIAL":
                 partial_count += 1
+                partial_balance += current["balance"]
 
     attendance_rows = (Attendance.query
         .filter(Attendance.attendance_date >= month, Attendance.attendance_date < next_month)
@@ -1386,18 +1394,14 @@ def admin_report_summary():
     } for t in teacher_rows]
     teacher_workload.sort(key=lambda x: (-x["classes"], x["name"].lower()))
 
-    return ok({
+    return {
         "month": month.strftime("%Y-%m"),
         "fees": {
             "collected": float(collection),
             "discount": float(discount_total),
             "credited": float(credited_total),
             "pending": float(pending_amount),
-            "partial_balance": float(sum(
-                (x["balance"] for rows in balances_by_student.values() for x in rows
-                 if x["month"] == month and x["status"] == "PARTIAL"),
-                Decimal("0.00")
-            )),
+            "partial_balance": float(partial_balance),
             "fine": float(fine_amount),
             "paid_students": paid_count,
             "pending_students": pending_count,
@@ -1405,22 +1409,19 @@ def admin_report_summary():
         },
         "attendance": attendance,
         "teacher_workload": teacher_workload,
-        "students": Student.query.filter_by(status="active").count(),
-        "teachers": Teacher.query.filter_by(status="active").count(),
+        "students": len(active_students),
+        "teachers": len(teacher_rows),
         "classes": Class.query.filter_by(status="active").count(),
-    })
+    }
 
 
-def _institute_report_payload(month):
-    # The report endpoint is admin-protected; call the summary's undecorated
-    # view once so the detailed export and on-screen KPIs share their rules.
-    summary_response = admin_report_summary.__wrapped__()
-    response, status = summary_response if isinstance(summary_response, tuple) else (summary_response, 200)
-    if status != 200:
-        raise ValueError("Could not calculate the monthly institute summary")
-    summary = (response.get_json() or {}).get("data") or {}
+def _institute_report_payload(month, *, excel_detail=False):
     period = date.fromisoformat(month + "-01")
     next_period = (period + timedelta(days=32)).replace(day=1)
+    student_rows = Student.query.order_by(Student.name, Student.id).all()
+    active_students = [student for student in student_rows if student.status == "active"]
+    balances = _fee_month_balances_bulk([student.id for student in student_rows]) if excel_detail else None
+    summary = _institute_month_summary(period, active_students, balances)
 
     student_course_rows = (db.session.query(StudentClass.student_id, Class.class_name, Class.batch, Subject.name)
         .join(Class, Class.id == StudentClass.class_id).join(Subject, Subject.id == Class.subject_id)
@@ -1430,13 +1431,15 @@ def _institute_report_payload(month):
         courses_by_student.setdefault(student_pk, []).append(f"{class_name} · {batch} · {subject}")
     students = [{"student_id": s.student_id, "name": s.name, "status": s.status,
                  "admission_date": s.admission_date.isoformat() if s.admission_date else "",
-                 "courses": "; ".join(courses_by_student.get(s.id, []))}
-                for s in Student.query.order_by(Student.name, Student.id).all()]
+                 "courses": "; ".join(courses_by_student.get(s.id, [])),
+                 "course_count": len(courses_by_student.get(s.id, []))}
+                for s in student_rows]
 
     teacher_class_counts = dict(db.session.query(TeacherClass.teacher_id, func.count(TeacherClass.id))
         .filter(TeacherClass.status == "active").group_by(TeacherClass.teacher_id).all())
     teachers = [{"teacher_id": t.teacher_id, "name": t.name, "status": t.status,
-                 "qualification": t.qualification or "", "weekly_classes": teacher_class_counts.get(t.id, 0)}
+                 "qualification": t.qualification or "", "weekly_classes": teacher_class_counts.get(t.id, 0),
+                 "joining_date": t.joining_date.isoformat() if t.joining_date else "", "experience": t.experience or ""}
                 for t in Teacher.query.order_by(Teacher.name, Teacher.id).all()]
 
     student_class_counts = dict(db.session.query(StudentClass.class_id, func.count(StudentClass.id))
@@ -1447,6 +1450,7 @@ def _institute_report_payload(month):
     for c, subject in Class.query.join(Subject, Subject.id == Class.subject_id).order_by(Class.class_name, Class.batch).with_entities(Class, Subject.name).all():
         classes.append({"course": c.class_name, "batch": c.batch, "subject": subject,
             "status": c.status, "course_type": c.course_type,
+            "room": c.room, "capacity": c.max_students,
             "active_students": student_class_counts.get(c.id, 0),
             "active_teachers": teacher_counts_by_class.get(c.id, 0)})
 
@@ -1474,7 +1478,7 @@ def _institute_report_payload(month):
         .order_by(Attendance.attendance_date, Class.class_name, Student.name, Attendance.id).all())
     attendance_records = [{"date": a.attendance_date.isoformat(), "student": s.name,
         "student_id": s.student_id, "course": c.class_name, "batch": c.batch,
-        "subject": subject, "status": a.status} for a, s, c, subject in attendance_rows]
+        "subject": subject, "status": a.status, "class_id": c.id} for a, s, c, subject in attendance_rows]
 
     complaint_rows = (db.session.query(Complaint, Student)
         .join(Student, Student.id == Complaint.student_id)
@@ -1515,11 +1519,25 @@ def _institute_report_payload(month):
         overview = institute_reports.factual_narrative(compact)
         source = "Built-in analysis"
 
-    return {"month": month, "summary": summary, "overview": "\n".join(f"{title} — {finding}" for title, finding in overview),
+    payload = {"month": month, "summary": summary, "overview": "\n".join(f"{title} — {finding}" for title, finding in overview),
         "overview_sections": overview, "overview_source": source,
         "students": students, "teachers": teachers, "classes": classes, "payments": payments,
         "attendance_records": attendance_records, "complaints": complaints, "enquiries": enquiries,
         "totals": compact}
+    if excel_detail:
+        fee_balances = []
+        for student in student_rows:
+            balance = next((row for row in balances.get(student.id, ()) if row["month"] == period), None)
+            if not balance or balance["due"] <= 0:
+                continue
+            fee_balances.append({
+                "student_id": student.student_id, "name": student.name, "student_status": student.status,
+                "base": balance["base"], "fines": max(Decimal("0.00"), balance["due"] - balance["base"]),
+                "due": balance["due"], "cash_paid": balance["cash_paid"], "waiver": balance["discount"],
+                "credited": balance["credited"], "balance": balance["balance"], "status": balance["status"],
+            })
+        payload["fee_balances"] = fee_balances
+    return payload
 
 
 def _report_export_response(month, kind):
@@ -1529,7 +1547,7 @@ def _report_export_response(month, kind):
         "xlsx": (institute_reports.export_excel, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
     }
     renderer, mime = formats[kind]
-    data = renderer(_institute_report_payload(month))
+    data = renderer(_institute_report_payload(month, excel_detail=(kind == "xlsx")))
     response = send_file(data, mimetype=mime, as_attachment=True,
                          download_name=f"rmcti-institute-report-{month}.{kind}")
     response.cache_control.no_store = True
