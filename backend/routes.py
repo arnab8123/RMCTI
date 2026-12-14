@@ -1525,6 +1525,123 @@ def _institute_report_payload(month):
     return payload
 
 
+def _monthly_excel_registers(start, end, start_utc, end_utc, attendance, payments, complaints):
+    """Find courses and people linked to the month's activity and recorded assignments."""
+    student_ids = {row.student_pk for row in attendance} | {row.student_pk for row in payments}
+    student_ids.update(row.student_pk for row in complaints)
+    class_ids = {row.class_id for row in attendance}
+    class_ids.update(row.class_id for row in complaints if row.class_id is not None)
+    teacher_ids = {row.marker_teacher_pk for row in attendance if row.marker_teacher_pk is not None}
+    course_students, course_teachers = defaultdict(set), defaultdict(set)
+    student_courses, teacher_courses = defaultdict(set), defaultdict(set)
+    course_marks, student_marks = defaultdict(lambda: [0, 0]), defaultdict(lambda: [0, 0])
+    sessions = defaultdict(set)
+    teacher_marks = defaultdict(int)
+    for mark in attendance:
+        course_students[mark.class_id].add(mark.student_pk)
+        student_courses[mark.student_pk].add(mark.class_id)
+        status_index = 0 if mark.status == "present" else 1
+        course_marks[mark.class_id][status_index] += 1
+        student_marks[mark.student_pk][status_index] += 1
+        sessions[mark.class_id].add((mark.attendance_date, mark.session_start_time, mark.session_end_time))
+        if mark.marker_teacher_pk is not None:
+            teacher_marks[mark.marker_teacher_pk] += 1
+
+    enrollments = (db.session.query(StudentClass, Student, Class, Subject.name)
+        .join(Student, Student.id == StudentClass.student_id)
+        .join(Class, Class.id == StudentClass.class_id)
+        .join(Subject, Subject.id == Class.subject_id)
+        .filter(or_(
+            and_(or_(StudentClass.assigned_at < end_utc, StudentClass.assigned_at.is_(None)), or_(
+                StudentClass.status == "active",
+                StudentClass.assigned_at >= start_utc,
+            )),
+            StudentClass.completed_at >= start_utc,
+            StudentClass.completed_fee_periods.is_not(None),
+        )).order_by(Class.class_name, Class.batch, Student.name).all())
+    roster, completions = [], []
+    for assignment, student, course, subject in enrollments:
+        last_completion = _enrollment_ist_date(assignment.completed_at)
+        joined = _enrollment_ist_date(assignment.assigned_at) or student.admission_date or last_completion
+        periods = [(date.fromisoformat(first), date.fromisoformat(last), "Completed")
+                   for first, last in assignment.completed_fee_periods or ()]
+        if joined:
+            if assignment.status == "active" or last_completion:
+                periods.append((joined, last_completion, "Completed" if last_completion else "Enrolled"))
+            elif start <= joined < end:
+                periods.append((joined, None, "Inactive; end date unavailable"))
+        for first, last, outcome in periods:
+            if first >= end or (last and last < start):
+                continue
+            if last and last >= end:
+                last, outcome = None, "Enrolled"
+            student_ids.add(student.id)
+            class_ids.add(course.id)
+            course_students[course.id].add(student.id)
+            student_courses[student.id].add(course.id)
+            roster.append((course.id, course.class_name, course.batch, subject, student.student_id,
+                           student.name, first, last, outcome))
+            if last:
+                completions.append((last, student.student_id, student.name, course.id, course.class_name, course.batch, subject))
+
+    allocations = (db.session.query(TeacherClass, Teacher, Class, Subject.name)
+        .join(Teacher, Teacher.id == TeacherClass.teacher_id)
+        .join(Class, Class.id == TeacherClass.class_id)
+        .join(Subject, Subject.id == Class.subject_id)
+        .filter(TeacherClass.created_at < end_utc, Class.created_at < end_utc,
+                or_(TeacherClass.status == "active", TeacherClass.updated_at >= start_utc))
+        .order_by(Class.class_name, Class.batch, TeacherClass.day_of_week, TeacherClass.start_time, Teacher.name).all())
+    teaching_assignments = []
+    for allocation, teacher, course, subject in allocations:
+        teacher_ids.add(teacher.id)
+        class_ids.add(course.id)
+        course_teachers[course.id].add(teacher.id)
+        teacher_courses[teacher.id].add(course.id)
+        teaching_assignments.append((
+            course.id, course.class_name, course.batch, subject, teacher.teacher_id, teacher.name,
+            DAYS[allocation.day_of_week], allocation.start_time, allocation.end_time, course.room,
+            _enrollment_ist_date(allocation.created_at), allocation.status,
+        ))
+
+    course_rows = (db.session.query(Class, Subject.name)
+        .join(Subject, Subject.id == Class.subject_id)
+        .filter(or_(Class.id.in_(class_ids), and_(Class.created_at >= start_utc, Class.created_at < end_utc)))
+        .order_by(Class.class_name, Class.batch, Class.id).all())
+    fees_by_course = _fee_rows_by_class([course.id for course, _ in course_rows])
+    courses = []
+    for course, subject in course_rows:
+        fee = _fee_structure_for_month(fees_by_course.get(course.id, ()), start)
+        monthly_fee = 0 if course.course_type == "free" else fee.monthly_fee if fee else None
+        courses.append((
+            course.id, course.class_name, course.batch, subject, course.room, course.course_type, monthly_fee,
+            course.max_students, course.status, len(course_students[course.id]), len(course_teachers[course.id]),
+            len(sessions[course.id]), *course_marks[course.id],
+        ))
+
+    student_rows = (Student.query
+        .filter(or_(Student.id.in_(student_ids), and_(Student.admission_date >= start, Student.admission_date < end)))
+        .order_by(Student.name, Student.student_id).all())
+    teacher_rows = (Teacher.query
+        .filter(or_(Teacher.id.in_(teacher_ids), and_(Teacher.joining_date >= start, Teacher.joining_date < end)))
+        .order_by(Teacher.name, Teacher.teacher_id).all())
+    return {
+        "courses": courses,
+        "students": [(student.student_id, student.name, student.admission_date, student.school_name,
+                      student.status, len(student_courses[student.id]), *student_marks[student.id])
+                     for student in student_rows],
+        "teachers": [(teacher.teacher_id, teacher.name, teacher.joining_date, teacher.qualification,
+                      teacher.experience, teacher.status, len(teacher_courses[teacher.id]), teacher_marks[teacher.id])
+                     for teacher in teacher_rows],
+        "enrolments": roster,
+        "teaching_assignments": teaching_assignments,
+        "completions": sorted(completions),
+        "admissions": sorted((s.admission_date, s.student_id, s.name)
+                             for s in student_rows if s.admission_date and start <= s.admission_date < end),
+        "teacher_joinings": sorted((t.joining_date, t.teacher_id, t.name, t.qualification)
+                                   for t in teacher_rows if t.joining_date and start <= t.joining_date < end),
+    }
+
+
 def _monthly_excel_records(month):
     """Read only transactions and events within the selected calendar month in IST."""
     start = date.fromisoformat(f"{month}-01")
@@ -1539,40 +1656,28 @@ def _monthly_excel_records(month):
         return (value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value).astimezone(ist).replace(tzinfo=None)
 
     payments = (db.session.query(FeePayment.payment_date, FeePayment.fee_month, FeePayment.receipt_number,
-                                 Student.student_id, FeePayment.amount, FeePayment.discount_amount, FeePayment.payment_method)
+                                 Student.student_id, FeePayment.amount, FeePayment.discount_amount,
+                                 FeePayment.payment_method, Student.id.label("student_pk"))
         .join(Student, Student.id == FeePayment.student_id)
         .filter(FeePayment.payment_date >= start_utc, FeePayment.payment_date < end_utc)
         .order_by(FeePayment.payment_date, FeePayment.id).all())
-    attendance = (db.session.query(Attendance.attendance_date, Student.student_id, Class.class_name, Class.batch,
-                                   Subject.name, Attendance.session_start_time, Attendance.session_end_time, Attendance.status)
+    attendance = (db.session.query(Attendance.attendance_date, Student.student_id, Student.name.label("student_name"),
+                                   Class.id.label("class_id"), Class.class_name, Class.batch, Subject.name.label("subject"),
+                                   Attendance.session_start_time, Attendance.session_end_time, Attendance.status,
+                                   func.coalesce(Teacher.name, Admin.name).label("marked_by_name"),
+                                   User.role.label("marked_by_role"), Student.id.label("student_pk"),
+                                   Teacher.id.label("marker_teacher_pk"))
         .join(Student, Student.id == Attendance.student_id)
         .join(Class, Class.id == Attendance.class_id)
         .join(Subject, Subject.id == Class.subject_id)
+        .outerjoin(User, User.id == Attendance.marked_by)
+        .outerjoin(Teacher, Teacher.user_id == User.id)
+        .outerjoin(Admin, Admin.user_id == User.id)
         .filter(Attendance.attendance_date >= start, Attendance.attendance_date < end)
         .order_by(Attendance.attendance_date, Attendance.session_start_time, Attendance.id).all())
-    admissions = (db.session.query(Student.admission_date, Student.student_id)
-        .filter(Student.admission_date >= start, Student.admission_date < end)
-        .order_by(Student.admission_date, Student.student_id).all())
-    teacher_joinings = (db.session.query(Teacher.joining_date, Teacher.teacher_id, Teacher.qualification)
-        .filter(Teacher.joining_date >= start, Teacher.joining_date < end)
-        .order_by(Teacher.joining_date, Teacher.teacher_id).all())
-    completion_rows = (db.session.query(StudentClass.completed_at, StudentClass.completed_fee_periods,
-                                         Student.student_id, Class.class_name, Class.batch, Subject.name)
-        .join(Student, Student.id == StudentClass.student_id)
-        .join(Class, Class.id == StudentClass.class_id)
-        .join(Subject, Subject.id == Class.subject_id)
-        .filter(or_(
-            and_(StudentClass.completed_at >= start_utc, StudentClass.completed_at < end_utc),
-            StudentClass.completed_fee_periods.is_not(None),
-        )).all())
-    completions = []
-    for completed_at, archived, student_id, course, batch, subject in completion_rows:
-        dates = [date.fromisoformat(completed) for _, completed in archived or ()]
-        if completed_at:
-            dates.append(local_time(completed_at).date())
-        completions.extend((day, student_id, course, batch, subject) for day in dates if start <= day < end)
     complaints = (db.session.query(Complaint.complaint_date, Complaint.id, Student.student_id,
-                                   Class.class_name, Class.batch, Complaint.status)
+                                   Class.class_name, Class.batch, Complaint.status,
+                                   Student.id.label("student_pk"), Complaint.class_id)
         .join(Student, Student.id == Complaint.student_id)
         .outerjoin(Class, Class.id == Complaint.class_id)
         .filter(Complaint.complaint_date >= start, Complaint.complaint_date < end)
@@ -1583,13 +1688,11 @@ def _monthly_excel_records(month):
     return {
         "month": month,
         "payments": [(local_time(posted), fee_month.strftime("%Y-%m"), receipt, student, amount, waive, method)
-                     for posted, fee_month, receipt, student, amount, waive, method in payments],
-        "attendance": attendance,
-        "admissions": admissions,
-        "teacher_joinings": teacher_joinings,
-        "completions": sorted(completions),
-        "complaints": complaints,
+                     for posted, fee_month, receipt, student, amount, waive, method, _ in payments],
+        "attendance": [row[:-2] for row in attendance],
+        "complaints": [row[:-2] for row in complaints],
         "enquiries": [(local_time(received), enquiry_id, status) for received, enquiry_id, status in enquiries],
+        **_monthly_excel_registers(start, end, start_utc, end_utc, attendance, payments, complaints),
     }
 
 

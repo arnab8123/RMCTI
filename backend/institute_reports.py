@@ -211,13 +211,26 @@ def export_excel(payload):
     from openpyxl.utils import get_column_letter
 
     worksheets = (
+        ("Courses", "courses", ("Course ID", "Course", "Batch", "Subject", "Room", "Fee type", "Monthly fee (INR)",
+                                 "Student capacity", "Current status", "Students recorded", "Teachers assigned",
+                                 "Sessions marked", "Present marks", "Absent marks")),
+        ("Students", "students", ("Student ID", "Student name", "Admission date", "School", "Current status",
+                                   "Courses recorded", "Present marks", "Absent marks")),
+        ("Teachers", "teachers", ("Teacher ID", "Teacher name", "Joining date", "Qualification", "Experience",
+                                   "Current status", "Courses assigned", "Attendance entries marked")),
+        ("Attendance", "attendance", ("Date", "Student ID", "Student name", "Course ID", "Course", "Batch",
+                                       "Subject", "Session start", "Session end", "Status", "Marked by", "Marker role")),
+        ("Course Enrolments", "enrolments", ("Course ID", "Course", "Batch", "Subject", "Student ID", "Student name",
+                                             "Enrolment date", "Completion date", "Enrolment status")),
+        ("Teaching Assignments", "teaching_assignments", ("Course ID", "Course", "Batch", "Subject", "Teacher ID",
+                                                           "Teacher name", "Scheduled weekday", "Start time", "End time",
+                                                           "Room", "Assignment created", "Current status")),
         ("Payments", "payments", ("Payment date and time (IST)", "Fee month", "Receipt number",
                                   "Student ID", "Amount received (INR)", "Waiver (INR)", "Method")),
-        ("Attendance", "attendance", ("Date", "Student ID", "Course", "Batch", "Subject",
-                                       "Session start", "Session end", "Status")),
-        ("Admissions", "admissions", ("Admission date", "Student ID")),
-        ("Course Completions", "completions", ("Completion date", "Student ID", "Course", "Batch", "Subject")),
-        ("Teacher Joinings", "teacher_joinings", ("Joining date", "Teacher ID", "Qualification")),
+        ("Admissions", "admissions", ("Admission date", "Student ID", "Student name")),
+        ("Course Completions", "completions", ("Completion date", "Student ID", "Student name",
+                                                "Course ID", "Course", "Batch", "Subject")),
+        ("Teacher Joinings", "teacher_joinings", ("Joining date", "Teacher ID", "Teacher name", "Qualification")),
         ("Complaints", "complaints", ("Complaint date", "Complaint ID", "Student ID", "Course", "Batch", "Current status")),
         ("Website Enquiries", "enquiries", ("Received date and time (IST)", "Enquiry ID", "Current status")),
     )
@@ -226,9 +239,10 @@ def export_excel(payload):
     workbook.properties.title = f"{TITLE} | {period_label(payload['month'])}"
     for title, key, headers in worksheets:
         sheet = workbook.create_sheet(title)
+        sample = payload[key][:150]
         for column, header in enumerate(headers, 1):
-            # Make the plain column labels readable at the default zoom.
-            sheet.column_dimensions[get_column_letter(column)].width = len(header) + 3
+            longest = max((len(str(row[column - 1])) for row in sample if row[column - 1] is not None), default=0)
+            sheet.column_dimensions[get_column_letter(column)].width = max(13, min(45, max(len(header), longest) + 3))
         sheet.append(headers)
         for row in payload[key]:
             sheet.append([
