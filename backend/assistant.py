@@ -82,7 +82,7 @@ def _generation_config(model):
     return cfg
 
 
-def gemini_generate(contents, system, tools=None, mode="AUTO", deadline=None):
+def gemini_generate(contents, system, tools=None, mode="AUTO", deadline=None, *, generation_options=None):
     """One generateContent call with retries. Returns the parsed JSON response."""
     global _thinking_rejected
     key = _cfg("GEMINI_API_KEY")
@@ -91,6 +91,8 @@ def gemini_generate(contents, system, tools=None, mode="AUTO", deadline=None):
     model = _cfg("GEMINI_MODEL", DEFAULT_MODEL)
     body = {"contents": contents, "systemInstruction": {"parts": [{"text": system}]},
             "generationConfig": _generation_config(model)}
+    if generation_options:
+        body["generationConfig"].update(generation_options)
     if tools:
         body["tools"] = [{"functionDeclarations": tools}]
         body["toolConfig"] = {"functionCallingConfig": {"mode": mode}}

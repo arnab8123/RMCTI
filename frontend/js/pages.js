@@ -1692,7 +1692,6 @@ const Page = (() => {
     let latest=null,renderSerial=0;
     const selectedMonth=()=>`${yearInput?.value||current[0]}-${monthInput?.value||String(current[1]).padStart(2,'0')}`;
     const rows=(list,renderRow,cols,label)=>list?.length?list.map(renderRow).join(''):tableEmpty(cols,label);
-    const reportApiBase=((location.hostname==='localhost'||location.hostname==='127.0.0.1')&&location.port==='5500')?`${location.protocol}//${location.hostname}:5000/api`:'/api';
     const render = async () => {
       const serial=++renderSerial,month=selectedMonth();
       latest=null;
@@ -1710,7 +1709,14 @@ const Page = (() => {
           monthLabel.textContent = dt.toLocaleDateString('en-IN', {month:'long', year:'numeric'});
         }
         if(aiSource){aiSource.textContent=d.overview_source||'Built-in analysis';aiSource.dataset.source=d.overview_source||'Built-in analysis'}
-        if(aiSummary)aiSummary.textContent=d.overview||'No report analysis available.';
+        if (aiSummary) {
+          if (d.overview_sections?.length) {
+            aiSummary.innerHTML = d.overview_sections.map(([topic, finding]) =>
+              `<p><strong>${U.esc(topic)}</strong> ${U.esc(finding)}</p>`).join('');
+          } else {
+            aiSummary.textContent = d.overview || 'No report analysis available.';
+          }
+        }
         fill(summary, `
           <div class="report-kpi"><span>Collected (cash)</span><strong>${U.money(f.collected)}</strong></div>
           <div class="report-kpi"><span>Discount / waiver</span><strong>${U.money(f.discount||0)}</strong></div>
@@ -1748,7 +1754,38 @@ const Page = (() => {
       }
     };
     monthInput?.addEventListener('change',render);yearInput?.addEventListener('change',render);
-    const downloadReport=async(kind,button)=>{if(!latest)return U.toast('Load the report first','warning');const old=button.textContent;button.disabled=true;button.textContent='Preparing…';try{const response=await fetch(`${reportApiBase}/admin/reports/export.${kind}?month=${encodeURIComponent(latest.month)}`,{credentials:'include'});if(!response.ok){let error={};try{error=await response.json()}catch{}throw Error(error.message||'Could not export report')}const blob=await response.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`rmcti-institute-report-${latest.month}.${kind}`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);U.toast(`${kind.toUpperCase()} institute report downloaded`)}catch(e){U.toast(e.message||'Report export failed','error')}finally{button.disabled=false;button.textContent=old}};
+    const downloadReport = async (kind, button) => {
+      if (!latest) return U.toast('Load the report first', 'warning');
+      const month = latest.month;
+      const label = button.textContent;
+      button.disabled = true;
+      button.textContent = 'Preparing…';
+      try {
+        const response = await fetch(`${API}/admin/reports/export.${kind}?month=${encodeURIComponent(month)}`, {
+          credentials: 'include', cache: 'no-store',
+        });
+        const mime = {pdf: 'application/pdf', csv: 'text/csv',
+          xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}[kind];
+        if (!response.ok || !response.headers.get('Content-Type')?.startsWith(mime)) {
+          const error = await response.json().catch(() => ({}));
+          throw Error(error.message || 'The report could not be downloaded.');
+        }
+        const url = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `rmcti-institute-report-${month}.${kind}`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        U.toast('Institute report downloaded');
+      } catch (error) {
+        U.toast(error.message || 'Report export failed', 'error');
+      } finally {
+        button.disabled = !latest;
+        button.textContent = label;
+      }
+    };
     q('[data-report-export-csv]')?.addEventListener('click',e=>downloadReport('csv',e.currentTarget));
     q('[data-report-export-xlsx]')?.addEventListener('click',e=>downloadReport('xlsx',e.currentTarget));
     q('[data-report-export-pdf]')?.addEventListener('click',e=>downloadReport('pdf',e.currentTarget));
