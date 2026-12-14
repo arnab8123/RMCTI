@@ -1322,7 +1322,7 @@ def admin_report_summary():
     return ok(_institute_month_summary(month))
 
 
-def _institute_month_summary(month, active_students=None, balances_by_student=None):
+def _institute_month_summary(month, active_students=None):
     next_month = (month + timedelta(days=32)).replace(day=1)
 
     collection = (db.session.query(func.coalesce(func.sum(FeePayment.amount), 0))
@@ -1333,8 +1333,7 @@ def _institute_month_summary(month, active_students=None, balances_by_student=No
 
     if active_students is None:
         active_students = Student.query.filter_by(status="active").all()
-    if balances_by_student is None:
-        balances_by_student = _fee_month_balances_bulk([x.id for x in active_students])
+    balances_by_student = _fee_month_balances_bulk([x.id for x in active_students])
     pending_amount = Decimal("0.00")
     pending_count = 0
     fine_amount = Decimal("0.00")
@@ -1415,13 +1414,12 @@ def _institute_month_summary(month, active_students=None, balances_by_student=No
     }
 
 
-def _institute_report_payload(month, *, excel_detail=False):
+def _institute_report_payload(month):
     period = date.fromisoformat(month + "-01")
     next_period = (period + timedelta(days=32)).replace(day=1)
     student_rows = Student.query.order_by(Student.name, Student.id).all()
     active_students = [student for student in student_rows if student.status == "active"]
-    balances = _fee_month_balances_bulk([student.id for student in student_rows]) if excel_detail else None
-    summary = _institute_month_summary(period, active_students, balances)
+    summary = _institute_month_summary(period, active_students)
 
     student_course_rows = (db.session.query(StudentClass.student_id, Class.class_name, Class.batch, Subject.name)
         .join(Class, Class.id == StudentClass.class_id).join(Subject, Subject.id == Class.subject_id)
@@ -1515,45 +1513,84 @@ def _institute_report_payload(month, *, excel_detail=False):
         "students": students, "teachers": teachers, "classes": classes, "payments": payments,
         "attendance_records": attendance_records, "complaints": complaints, "enquiries": enquiries,
         "totals": compact}
-    narrative_facts = compact
-    if excel_detail:
-        fee_balances = []
-        for student in student_rows:
-            balance = next((row for row in balances.get(student.id, ()) if row["month"] == period), None)
-            if not balance or balance["due"] <= 0:
-                continue
-            fee_balances.append({
-                "due": balance["due"], "credited": balance["credited"],
-                "balance": balance["balance"], "status": balance["status"],
-            })
-        completion_rows = (db.session.query(StudentClass.completed_at, StudentClass.completed_fee_periods)
-            .filter(or_(
-                and_(StudentClass.completed_at >= month_start_utc, StudentClass.completed_at < next_month_utc),
-                StudentClass.completed_fee_periods.is_not(None),
-            )).all())
-        completions = 0
-        for completed_at, archived in completion_rows:
-            dates = [date.fromisoformat(completed) for _, completed in archived or ()]
-            current = _enrollment_ist_date(completed_at)
-            if current:
-                dates.append(current)
-            completions += sum(period <= completed < next_period for completed in dates)
-        payload.update(fee_balances=fee_balances, course_completions=completions, prepared_on=today_ist())
-        leadership = institute_reports.leadership_summary(payload)
-        narrative_facts = {
-            **compact, "pending_fees": float(leadership["outstanding"]), "pending_students": leadership["owing"],
-            "admissions": leadership["admissions"], "course_completions": leadership["completions"],
-        }
     try:
-        overview = institute_reports.generate_narrative(json.dumps(narrative_facts, sort_keys=True, ensure_ascii=False))
+        overview = institute_reports.generate_narrative(json.dumps(compact, sort_keys=True, ensure_ascii=False))
         source = "Gemini"
     except Exception as exc:
         current_app.logger.info("Monthly narrative unavailable (%s)", type(exc).__name__)
-        overview = institute_reports.factual_narrative(narrative_facts)
+        overview = institute_reports.factual_narrative(compact)
         source = "Built-in analysis"
     payload.update(overview_sections=overview, overview_source=source,
                    overview="\n".join(f"{title} — {finding}" for title, finding in overview))
     return payload
+
+
+def _monthly_excel_records(month):
+    """Read only transactions and events within the selected calendar month in IST."""
+    start = date.fromisoformat(f"{month}-01")
+    end = (start + timedelta(days=32)).replace(day=1)
+    ist = ZoneInfo("Asia/Kolkata")
+    start_utc, end_utc = (
+        datetime.combine(day, time.min, ist).astimezone(timezone.utc).replace(tzinfo=None)
+        for day in (start, end)
+    )
+
+    def local_time(value):
+        return (value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value).astimezone(ist).replace(tzinfo=None)
+
+    payments = (db.session.query(FeePayment.payment_date, FeePayment.fee_month, FeePayment.receipt_number,
+                                 Student.student_id, FeePayment.amount, FeePayment.discount_amount, FeePayment.payment_method)
+        .join(Student, Student.id == FeePayment.student_id)
+        .filter(FeePayment.payment_date >= start_utc, FeePayment.payment_date < end_utc)
+        .order_by(FeePayment.payment_date, FeePayment.id).all())
+    attendance = (db.session.query(Attendance.attendance_date, Student.student_id, Class.class_name, Class.batch,
+                                   Subject.name, Attendance.session_start_time, Attendance.session_end_time, Attendance.status)
+        .join(Student, Student.id == Attendance.student_id)
+        .join(Class, Class.id == Attendance.class_id)
+        .join(Subject, Subject.id == Class.subject_id)
+        .filter(Attendance.attendance_date >= start, Attendance.attendance_date < end)
+        .order_by(Attendance.attendance_date, Attendance.session_start_time, Attendance.id).all())
+    admissions = (db.session.query(Student.admission_date, Student.student_id)
+        .filter(Student.admission_date >= start, Student.admission_date < end)
+        .order_by(Student.admission_date, Student.student_id).all())
+    teacher_joinings = (db.session.query(Teacher.joining_date, Teacher.teacher_id, Teacher.qualification)
+        .filter(Teacher.joining_date >= start, Teacher.joining_date < end)
+        .order_by(Teacher.joining_date, Teacher.teacher_id).all())
+    completion_rows = (db.session.query(StudentClass.completed_at, StudentClass.completed_fee_periods,
+                                         Student.student_id, Class.class_name, Class.batch, Subject.name)
+        .join(Student, Student.id == StudentClass.student_id)
+        .join(Class, Class.id == StudentClass.class_id)
+        .join(Subject, Subject.id == Class.subject_id)
+        .filter(or_(
+            and_(StudentClass.completed_at >= start_utc, StudentClass.completed_at < end_utc),
+            StudentClass.completed_fee_periods.is_not(None),
+        )).all())
+    completions = []
+    for completed_at, archived, student_id, course, batch, subject in completion_rows:
+        dates = [date.fromisoformat(completed) for _, completed in archived or ()]
+        if completed_at:
+            dates.append(local_time(completed_at).date())
+        completions.extend((day, student_id, course, batch, subject) for day in dates if start <= day < end)
+    complaints = (db.session.query(Complaint.complaint_date, Complaint.id, Student.student_id,
+                                   Class.class_name, Class.batch, Complaint.status)
+        .join(Student, Student.id == Complaint.student_id)
+        .outerjoin(Class, Class.id == Complaint.class_id)
+        .filter(Complaint.complaint_date >= start, Complaint.complaint_date < end)
+        .order_by(Complaint.complaint_date, Complaint.id).all())
+    enquiries = (db.session.query(Enquiry.created_at, Enquiry.id, Enquiry.status)
+        .filter(Enquiry.created_at >= start_utc, Enquiry.created_at < end_utc)
+        .order_by(Enquiry.created_at, Enquiry.id).all())
+    return {
+        "month": month,
+        "payments": [(local_time(posted), fee_month.strftime("%Y-%m"), receipt, student, amount, waive, method)
+                     for posted, fee_month, receipt, student, amount, waive, method in payments],
+        "attendance": attendance,
+        "admissions": admissions,
+        "teacher_joinings": teacher_joinings,
+        "completions": sorted(completions),
+        "complaints": complaints,
+        "enquiries": [(local_time(received), enquiry_id, status) for received, enquiry_id, status in enquiries],
+    }
 
 
 def _report_export_response(month, kind):
@@ -1563,7 +1600,8 @@ def _report_export_response(month, kind):
         "xlsx": (institute_reports.export_excel, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
     }
     renderer, mime = formats[kind]
-    data = renderer(_institute_report_payload(month, excel_detail=(kind == "xlsx")))
+    payload = _monthly_excel_records(month) if kind == "xlsx" else _institute_report_payload(month)
+    data = renderer(payload)
     response = send_file(data, mimetype=mime, as_attachment=True,
                          download_name=f"rmcti-institute-report-{month}.{kind}")
     response.cache_control.no_store = True
