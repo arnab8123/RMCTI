@@ -1,4 +1,3 @@
-Warning: fs was declared with const; use let for reassignable variables.
 const Page = (() => {
   const days = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
   const q = (selector) => document.querySelector(selector);
