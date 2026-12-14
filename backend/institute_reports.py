@@ -238,18 +238,48 @@ def export_excel(payload):
     workbook = Workbook(write_only=True, iso_dates=True)
     workbook.properties.creator = INSTITUTE
     workbook.properties.title = f"{TITLE} | {period_label(payload['month'])}"
-    for title, key, headers in worksheets:
-        sheet = workbook.create_sheet(title)
-        sample = payload[key][:150]
+
+    def plain_row(row):
+        return [_spreadsheet_text(ILLEGAL_CHARACTERS_RE.sub("", value)) if isinstance(value, str) else value
+                for value in row]
+
+    def column_widths(headers, sample):
         for column, header in enumerate(headers, 1):
             longest = max((len(str(row[column - 1])) for row in sample if row[column - 1] is not None), default=0)
-            sheet.column_dimensions[get_column_letter(column)].width = max(13, min(45, max(len(header), longest) + 3))
+            yield column, max(13, min(45, max(len(header), longest) + 3))
+
+    all_records = workbook.create_sheet("All Monthly Records")
+    widths = {}
+    for _, key, headers in worksheets:
+        for column, width in column_widths(headers, payload[key][:150]):
+            widths[column] = max(widths.get(column, 0), width)
+    for column, width in widths.items():
+        all_records.column_dimensions[get_column_letter(column)].width = width
+    all_records.append(("Reporting month", payload["month"]))
+    all_records.append(("Section", "Records", "Section begins at row"))
+    section_row = len(worksheets) + 4
+    for title, key, _ in worksheets:
+        count = len(payload[key])
+        all_records.append((title, count, section_row))
+        section_row += max(count, 1) + 3
+    all_records.append(())
+    for title, key, headers in worksheets:
+        all_records.append((title,))
+        all_records.append(headers)
+        if payload[key]:
+            for row in payload[key]:
+                all_records.append(plain_row(row))
+        else:
+            all_records.append(("No records for this month",))
+        all_records.append(())
+
+    for title, key, headers in worksheets:
+        sheet = workbook.create_sheet(title)
+        for column, width in column_widths(headers, payload[key][:150]):
+            sheet.column_dimensions[get_column_letter(column)].width = width
         sheet.append(headers)
         for row in payload[key]:
-            sheet.append([
-                _spreadsheet_text(ILLEGAL_CHARACTERS_RE.sub("", value)) if isinstance(value, str) else value
-                for value in row
-            ])
+            sheet.append(plain_row(row))
 
     output = io.BytesIO()
     workbook.save(output)
