@@ -207,6 +207,7 @@ def export_csv(payload):
 
 def export_excel(payload):
     from openpyxl import Workbook
+    from openpyxl.cell import WriteOnlyCell
     from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
     from openpyxl.utils import get_column_letter
 
@@ -218,8 +219,7 @@ def export_excel(payload):
                                    "Courses recorded", "Present marks", "Absent marks")),
         ("Teachers", "teachers", ("Teacher ID", "Teacher name", "Joining date", "Qualification", "Experience",
                                    "Current status", "Courses assigned", "Attendance entries marked")),
-        ("Attendance", "attendance", ("Date", "Student ID", "Student name", "Course ID", "Course", "Batch",
-                                       "Subject", "Session start", "Session end", "Status", "Marked by", "Marker role")),
+        ("Attendance", "attendance", ("Student name", "Student ID", "Attendance percentage")),
         ("Course Enrolments", "enrolments", ("Course ID", "Course", "Batch", "Subject", "Student ID", "Student name",
                                              "Enrolment date", "Completion date", "Enrolment status")),
         ("Teaching Assignments", "teaching_assignments", ("Course ID", "Course", "Batch", "Subject", "Teacher ID",
@@ -239,9 +239,14 @@ def export_excel(payload):
     workbook.properties.creator = INSTITUTE
     workbook.properties.title = f"{TITLE} | {period_label(payload['month'])}"
 
-    def plain_row(row):
-        return [_spreadsheet_text(ILLEGAL_CHARACTERS_RE.sub("", value)) if isinstance(value, str) else value
-                for value in row]
+    def plain_row(sheet, key, row):
+        values = [_spreadsheet_text(ILLEGAL_CHARACTERS_RE.sub("", value)) if isinstance(value, str) else value
+                  for value in row]
+        if key == "attendance" and isinstance(values[2], (int, float)):
+            percentage = WriteOnlyCell(sheet, value=values[2])
+            percentage.number_format = "0.0%"
+            values[2] = percentage
+        return values
 
     def column_widths(headers, sample):
         for column, header in enumerate(headers, 1):
@@ -268,7 +273,7 @@ def export_excel(payload):
         all_records.append(headers)
         if payload[key]:
             for row in payload[key]:
-                all_records.append(plain_row(row))
+                all_records.append(plain_row(all_records, key, row))
         else:
             all_records.append(("No records for this month",))
         all_records.append(())
@@ -279,7 +284,7 @@ def export_excel(payload):
             sheet.column_dimensions[get_column_letter(column)].width = width
         sheet.append(headers)
         for row in payload[key]:
-            sheet.append(plain_row(row))
+            sheet.append(plain_row(sheet, key, row))
 
     output = io.BytesIO()
     workbook.save(output)

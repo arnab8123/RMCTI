@@ -1624,11 +1624,17 @@ def _monthly_excel_registers(start, end, start_utc, end_utc, attendance, payment
     teacher_rows = (Teacher.query
         .filter(or_(Teacher.id.in_(teacher_ids), and_(Teacher.joining_date >= start, Teacher.joining_date < end)))
         .order_by(Teacher.name, Teacher.teacher_id).all())
+    attendance_summary = []
+    for student in student_rows:
+        present, absent = student_marks[student.id]
+        total = present + absent
+        attendance_summary.append((student.name, student.student_id, present / total if total else "Not recorded"))
     return {
         "courses": courses,
         "students": [(student.student_id, student.name, student.admission_date, student.school_name,
                       student.status, len(student_courses[student.id]), *student_marks[student.id])
                      for student in student_rows],
+        "attendance": attendance_summary,
         "teachers": [(teacher.teacher_id, teacher.name, teacher.joining_date, teacher.qualification,
                       teacher.experience, teacher.status, len(teacher_courses[teacher.id]), teacher_marks[teacher.id])
                      for teacher in teacher_rows],
@@ -1664,18 +1670,11 @@ def _monthly_excel_records(month):
         .outerjoin(Receipt, Receipt.fee_payment_id == FeePayment.id)
         .filter(FeePayment.payment_date >= start_utc, FeePayment.payment_date < end_utc)
         .order_by(FeePayment.payment_date, FeePayment.id).all())
-    attendance = (db.session.query(Attendance.attendance_date, Student.student_id, Student.name.label("student_name"),
-                                   Class.id.label("class_id"), Class.class_name, Class.batch, Subject.name.label("subject"),
+    attendance = (db.session.query(Attendance.attendance_date, Attendance.class_id,
                                    Attendance.session_start_time, Attendance.session_end_time, Attendance.status,
-                                   func.coalesce(Teacher.name, Admin.name).label("marked_by_name"),
-                                   User.role.label("marked_by_role"), Student.id.label("student_pk"),
+                                   Attendance.student_id.label("student_pk"),
                                    Teacher.id.label("marker_teacher_pk"))
-        .join(Student, Student.id == Attendance.student_id)
-        .join(Class, Class.id == Attendance.class_id)
-        .join(Subject, Subject.id == Class.subject_id)
-        .outerjoin(User, User.id == Attendance.marked_by)
-        .outerjoin(Teacher, Teacher.user_id == User.id)
-        .outerjoin(Admin, Admin.user_id == User.id)
+        .outerjoin(Teacher, Teacher.user_id == Attendance.marked_by)
         .filter(Attendance.attendance_date >= start, Attendance.attendance_date < end)
         .order_by(Attendance.attendance_date, Attendance.session_start_time, Attendance.id).all())
     complaints = (db.session.query(Complaint.complaint_date, Complaint.id, Student.student_id,
@@ -1699,7 +1698,6 @@ def _monthly_excel_records(month):
     return {
         "month": month,
         "payments": payment_records,
-        "attendance": [row[:-2] for row in attendance],
         "complaints": [row[:-2] for row in complaints],
         "enquiries": [(local_time(received), enquiry_id, status) for received, enquiry_id, status in enquiries],
         **_monthly_excel_registers(start, end, start_utc, end_utc, attendance, payments, complaints),
