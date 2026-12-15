@@ -7,11 +7,12 @@
     <link rel="apple-touch-icon" href="/favicon-192.png?v=20261029">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMCTI - Ratna's Modern Computer Training Institute</title>
-    <meta name="description" content="RMCTI - Ratna's Modern Computer Training Institute. Explore computer training, courses and institute information.">
+    <title>RMCTI | Ratna's Modern Computer Training Institute, Sodepur</title>
+    <link rel="canonical" href="https://rmcti.in/">
+    <meta name="description" content="RMCTI is Ratna's Modern Computer Training Institute in Sodepur, West Bengal. Explore practical computer training, meet our teachers, and enquire about admission.">
     <meta property="og:site_name" content="RMCTI">
     <meta property="og:title" content="RMCTI - Ratna's Modern Computer Training Institute">
-    <meta property="og:description" content="Ratna's Modern Computer Training Institute - Digital Education.">
+    <meta property="og:description" content="RMCTI is Ratna's Modern Computer Training Institute in Sodepur, West Bengal. Explore practical computer training, meet our teachers, and enquire about admission.">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://rmcti.in/">
     <meta property="og:image" content="https://rmcti.in/asset/rmcti-social-preview.jpg">
@@ -44,13 +45,35 @@
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
-      "@type": "EducationalOrganization",
-      "name": "RMCTI",
-      "alternateName": "Ratna's Modern Computer Training Institute",
-      "url": "https://rmcti.in/",
-      "logo": "https://rmcti.in/asset/image.png",
-      "image": "https://rmcti.in/asset/rmcti-social-preview.jpg",
-      "foundingDate": "2019"
+      "@graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://rmcti.in/#website",
+          "url": "https://rmcti.in/",
+          "name": "RMCTI",
+          "alternateName": "Ratna's Modern Computer Training Institute",
+          "publisher": {"@id": "https://rmcti.in/#institute"}
+        },
+        {
+          "@type": "EducationalOrganization",
+          "@id": "https://rmcti.in/#institute",
+          "name": "Ratna's Modern Computer Training Institute",
+          "alternateName": "RMCTI",
+          "url": "https://rmcti.in/",
+          "logo": "https://rmcti.in/favicon-192.png",
+          "image": "https://rmcti.in/asset/rmcti-social-preview.jpg",
+          "foundingDate": "2019",
+          "telephone": "+91 79801 09904",
+          "address": {
+            "@type": "PostalAddress",
+            "streetAddress": "Ashram Rd, near Panihati College, Anandalok, H B Town",
+            "addressLocality": "Sodepur",
+            "addressRegion": "West Bengal",
+            "postalCode": "700110",
+            "addressCountry": "IN"
+          }
+        }
+      ]
     }
     </script>
 
@@ -990,6 +1013,7 @@
 <link rel="stylesheet" href="css/landing-downloads.css?v=5">
 <link rel="stylesheet" href="css/landing-loader.css?v=5">
 <link rel="stylesheet" href="css/landing-tailwind.css?v=1">
+<link rel="stylesheet" href="css/landing-header.css?v=1">
 <script defer src="js/landing-downloads.js?v=2"></script>
 </head>
 <body class="antialiased">
@@ -1010,16 +1034,17 @@
         <div class="grid-background" id="gridBg"></div>
         <div class="horizontal-progress" aria-hidden="true"><span id="horizontalProgressBar"></span></div>
 
-        <header class="fixed top-4 left-1/2 w-11/12 max-w-7xl h-20 rounded-full flex justify-between items-center px-6 md:px-10 z-50">
-            <div class="flex items-center gap-3">
-                <img src="asset/rmcti-logo-128.webp" alt="Logo" class="w-12 h-12 rounded-full bg-white p-1" loading="lazy" decoding="async">
-                <div class="landing-brand-copy min-w-0">
-                    <h1 class="text-white font-bold text-sm md:text-lg leading-tight tracking-wider whitespace-nowrap">RMCTI</h1>
-                    <p class="text-[9px] md:text-xs text-gray-300 whitespace-nowrap">Digital Education</p>
-                </div>
-            </div>
+        <header class="fixed rmcti-header">
+            <a href="#home" class="landing-brand" aria-label="RMCTI home">
+                <img src="asset/rmcti-logo-128.webp" alt="" width="46" height="46" decoding="async">
+                <span class="landing-brand-copy">
+                    <strong>RMCTI</strong>
+                    <small class="landing-brand-name">Ratna’s Modern Computer Training Institute</small>
+                    <small class="landing-brand-location">Sodepur</small>
+                </span>
+            </a>
 
-            <nav class="hidden lg:flex items-center gap-6">
+            <nav class="landing-nav" aria-label="Main navigation">
                 <a href="#home" class="nav-link">Home</a>
                 <a href="#about" class="nav-link">About Us</a>
                 <a href="#teachers" class="nav-link">Teachers</a>
@@ -1027,7 +1052,7 @@
                 <a href="#gallery" class="nav-link">Gallery</a>
                 <a href="#contact" class="nav-link">Contact</a>
                 <div class="landing-official" data-official-menu>
-                    <button type="button" class="nav-link" data-official-toggle aria-expanded="false" aria-controls="landingOfficialPanel">Official</button>
+                    <button type="button" class="nav-link" data-official-toggle aria-expanded="false" aria-controls="landingOfficialPanel">Official <i class="fas fa-chevron-down" aria-hidden="true"></i></button>
                     <div class="landing-official-panel" id="landingOfficialPanel" data-official-panel hidden>
                         <button type="button" data-download-toggle aria-expanded="false" aria-controls="landingDownloadOptions">Downloads</button>
                         <ul class="landing-download-options" id="landingDownloadOptions" data-download-options hidden>
@@ -1041,24 +1066,18 @@
                 </div>
             </nav>
 
-            <div class="landing-header-actions flex items-center gap-4">
-                <button id="themeToggle" class="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-all hover:scale-110 hover:rotate-12">
-                    <i class="fas fa-moon"></i>
+            <div class="landing-header-actions">
+                <button id="themeToggle" type="button" class="header-icon" aria-label="Toggle dark mode">
+                    <i class="fas fa-moon" aria-hidden="true"></i>
                 </button>
-                <a href="login.html" class="hidden sm:flex btn-accent px-6 py-2 rounded-full font-semibold items-center gap-2">
-                    <i class="fas fa-user-circle"></i> Login
-                </a>
-                
-                <button id="mobileMenuBtn" class="lg:hidden text-white text-2xl">
-                    <i class="fas fa-bars"></i>
+                <a href="login.html" class="header-login"><i class="fas fa-user-circle" aria-hidden="true"></i> Login</a>
+                <button id="mobileMenuBtn" type="button" class="header-icon" aria-expanded="false" aria-controls="mobileMenu" aria-label="Open navigation">
+                    <i class="fas fa-bars" aria-hidden="true"></i>
                 </button>
             </div>
         </header>
 
-        <div id="mobileMenu" class="fixed inset-0 bg-rmcti-navy/95 backdrop-blur-md z-40 flex flex-col items-center justify-center gap-8 transform translate-x-full transition-transform duration-300">
-            <button id="closeMenuBtn" class="absolute top-8 right-8 text-white text-3xl">
-                <i class="fas fa-times"></i>
-            </button>
+        <nav id="mobileMenu" aria-label="Mobile navigation" hidden>
             <a href="#home" class="text-white text-2xl font-bold hover:text-rmcti-gold transition-colors mobile-link">Home</a>
             <a href="#about" class="text-white text-2xl font-bold hover:text-rmcti-gold transition-colors mobile-link">About Us</a>
             <a href="#teachers" class="text-white text-2xl font-bold hover:text-rmcti-gold transition-colors mobile-link">Teachers</a>
@@ -1078,18 +1097,15 @@
                     </ul>
                 </div>
             </div>
-            <a href="login.html" target="_blank" class="btn-accent px-8 py-3 rounded-full font-bold text-xl mt-4 mobile-link text-center flex justify-center w-3/4">
-                Login
-            </a>
-        </div>
+        </nav>
 
         <div id="horizontalTrack" class="horizontal-track" role="region" tabindex="0" aria-label="RMCTI landing page. Scroll horizontally through each section, use the arrow keys, or swipe on touch screens.">
         <main class="horizontal-main">
   <section id="home" class="hero-premium relative z-10 horizontal-panel">
     <div class="hero-copy reveal">
       <div class="hero-eyebrow"><i class="fas fa-sparkles"></i> Practical learning. Personal guidance.</div>
-      <h1 class="hero-title"><span class="text-gradient">Make digital</span><br>your advantage.</h1>
-      <p class="hero-description">Build confidence with hands-on computer training at Ratna’s Modern Computer Training Institute. Learn useful skills in a friendly, supportive environment.</p>
+      <h1 class="hero-title"><span class="text-gradient">Computer training</span><br>in Sodepur</h1>
+      <p class="hero-description">RMCTI, Ratna’s Modern Computer Training Institute, offers hands-on computer classes and personal guidance in Sodepur, West Bengal.</p>
       <div class="hero-actions flex flex-col sm:flex-row">
         <a href="#admission" class="btn-primary px-8 py-4 rounded-full font-bold text-lg flex items-center justify-center gap-2">Start your journey <i class="fas fa-arrow-right"></i></a>
         <a href="#about" class="hero-secondary px-8 py-4 rounded-full font-bold text-lg flex items-center justify-center gap-2">Get to know us</a>
@@ -1268,7 +1284,6 @@
         const mainContent = document.getElementById('main-content');
         const gridBg = document.getElementById("gridBg");
         const mobileMenuBtn = document.getElementById('mobileMenuBtn');
-        const closeMenuBtn = document.getElementById('closeMenuBtn');
         const mobileMenu = document.getElementById('mobileMenu');
         const horizontalTrack = document.getElementById('horizontalTrack');
         const horizontalProgressBar = document.getElementById('horizontalProgressBar');
@@ -1431,19 +1446,30 @@
             observer.observe(el);
         });
 
-        function toggleMobileMenu() {
-            const isMenuOpen = !mobileMenu.classList.contains('translate-x-full');
-            if (isMenuOpen) {
-                mobileMenu.classList.add('translate-x-full');
-            } else {
-                mobileMenu.classList.remove('translate-x-full');
-            }
+        function setMobileMenu(open, restoreFocus = false) {
+            mobileMenu.hidden = !open;
+            mobileMenuBtn.setAttribute('aria-expanded', String(open));
+            mobileMenuBtn.setAttribute('aria-label', open ? 'Close navigation' : 'Open navigation');
+            mobileMenuBtn.querySelector('i').className = open ? 'fas fa-times' : 'fas fa-bars';
+            if (restoreFocus) mobileMenuBtn.focus();
         }
-        
-        mobileMenuBtn.addEventListener('click', toggleMobileMenu);
-        closeMenuBtn.addEventListener('click', toggleMobileMenu);
-        document.querySelectorAll('.mobile-link').forEach(link => {
-            link.addEventListener('click', toggleMobileMenu);
+
+        mobileMenuBtn.addEventListener('click', () => setMobileMenu(mobileMenu.hidden));
+        mobileMenu.querySelectorAll('.mobile-link').forEach(link => {
+            link.addEventListener('click', () => setMobileMenu(false, true));
+        });
+        document.addEventListener('click', event => {
+            if (!mobileMenu.hidden && !mobileMenu.contains(event.target) && !mobileMenuBtn.contains(event.target)) {
+                setMobileMenu(false);
+            }
+        });
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && !mobileMenu.hidden && !event.defaultPrevented) {
+                setMobileMenu(false, true);
+            }
+        });
+        matchMedia('(min-width: 1120px)').addEventListener('change', event => {
+            if (event.matches) setMobileMenu(false);
         });
 
         function showMessage(msg) {

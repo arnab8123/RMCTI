@@ -1,0 +1,7 @@
+User-agent: *
+Disallow: /admin/
+Disallow: /student/
+Disallow: /teacher/
+Disallow: /api/
+
+Sitemap: https://rmcti.in/sitemap.xml
