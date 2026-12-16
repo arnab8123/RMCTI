@@ -81,6 +81,7 @@ function rmctiBindSidebar() {
     backdrop.classList.toggle('open', open);
     menu.setAttribute('aria-expanded', String(open));
     document.body.classList.toggle('sidebar-open', open);
+    if (open) window.RMCTIMotion?.openFrom(side, menu);
   };
   const closePanel = () => setOpen(false);
 
@@ -112,10 +113,15 @@ function rmctiEnsureTopSearch() {
 
   const input = wrap.querySelector('[data-global-search]');
   const results = wrap.querySelector('[data-global-search-results]');
+  const showResults = () => {
+    if (!results.hidden) return;
+    results.hidden = false;
+    window.RMCTIMotion?.openFrom(results, wrap.querySelector('.motion-search-trigger') || input);
+  };
   const render = (rows) => {
     if (!rows.length) {
       results.innerHTML = '<div class="search-empty">No matching students, teachers, courses or receipts.</div>';
-      results.hidden = false;
+      showResults();
       return;
     }
     const groups = {student: 'Students', teacher: 'Teachers', class: 'Courses', receipt: 'Receipts'};
@@ -128,25 +134,25 @@ function rmctiEnsureTopSearch() {
         </span>
         <span class="search-result-meta">${U.esc(groups[row.type] || '')}</span>
       </button>`).join('');
-    results.hidden = false;
+    showResults();
   };
 
   const run = U.debounce(async () => {
     const term = String(input.value || '').trim();
     if (!term) { results.hidden = true; results.innerHTML = ''; return; }
-    results.innerHTML = '<div class="search-loading"><span class="spinner"></span> Searching…</div>';
-    results.hidden = false;
+    results.innerHTML = '<div class="loading" aria-label="Searching">Loading results…</div>';
+    showResults();
     try {
       const rows = await Api.get('/admin/search', {q: term});
       render(rows || []);
     } catch (error) {
       results.innerHTML = `<div class="search-empty">${U.esc(error.message || 'Search unavailable')}</div>`;
-      results.hidden = false;
+      showResults();
     }
   }, 180);
 
   input.addEventListener('input', run);
-  input.addEventListener('focus', () => { if (input.value.trim() && results.innerHTML) results.hidden = false; });
+  input.addEventListener('focus', () => { if (input.value.trim() && results.innerHTML) showResults(); });
   input.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') { input.value = ''; results.hidden = true; input.blur(); }
   });

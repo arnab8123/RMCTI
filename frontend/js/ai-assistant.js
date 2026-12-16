@@ -146,7 +146,6 @@
     function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 150) + 'px'; }
     function setBusy(b) {
       busy = b; input.disabled = b; send.disabled = b;
-      send.innerHTML = b ? '<span class="ai-spin"></span>' : '<span>➤</span>';
     }
 
     async function ask(text) {
@@ -162,7 +161,7 @@
       let n = 0;
       const tick = setInterval(() => { n = Math.min(n + 1, WORKING.length - 1); const w = q('[data-working]', typing); if (w) w.textContent = WORKING[n]; }, 4500);
       try {
-        const r = await Api.post('/admin/assistant', { message, history });
+        const r = await window.RMCTIMotion.withButtonProgress(send, () => Api.post('/admin/assistant', {message, history}));
         clearInterval(tick); typing.remove();
         const slot = addMessage('assistant', r.reply || 'Done.', { error: !!r.error });
         const steps = stepsEl(r.steps); if (steps) slot.appendChild(steps);

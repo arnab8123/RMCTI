@@ -55,6 +55,15 @@ header.fixed .landing-official [data-official-toggle]::after {
     background: rgba(190, 129, 55, 0.15);
 }
 
+.landing-official-panel .judo-link {
+    gap: .55rem;
+}
+
+.judo-link img {
+    flex: none;
+    border-radius: 4px;
+}
+
 .landing-download-options {
     padding-inline-start: 0.65rem;
     list-style: none;

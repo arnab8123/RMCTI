@@ -357,7 +357,7 @@ const Page = (() => {
           try {
             const payload=formObj(form); const file=form.querySelector('[name="photo_file"]')?.files?.[0];
             delete payload.photo_file; delete payload.photo_clear;
-            if(file){const up=await Api.upload('/uploads/photo',file);payload.photo=up.photo;}
+            if(file){const up=await Api.upload('/uploads/photo', file, 'photo', btn);payload.photo=up.photo;}
             else if(form.querySelector('[name="photo_clear"]')?.checked){payload.photo=null;}
             if(!String(payload.password||'').trim()) delete payload.password;
             await Api.put(`/teachers/${id}`,payload); m.remove(); U.toast('Teacher updated'); load();
@@ -501,7 +501,7 @@ const Page = (() => {
         </form>`);
         const form=m.querySelector('#editStudent');
         form.querySelector('[name="photo_clear"]')?.addEventListener('change',ev=>{const preview=form.querySelector('[data-photo-preview]');if(ev.target.checked){preview.src=U.photoUrl('');preview.classList.add('is-cleared');}else{preview.src=U.photoUrl(st.photo);preview.classList.remove('is-cleared');}});form.querySelector('[name="photo_file"]')?.addEventListener('change',ev=>{const file=ev.target.files?.[0],preview=form.querySelector('[data-photo-preview]');if(!file)return;if(!file.type.startsWith('image/'))return;const url=URL.createObjectURL(file);preview.onload=()=>URL.revokeObjectURL(url);preview.src=url;preview.classList.remove('is-cleared');const clear=form.querySelector('[name="photo_clear"]');if(clear)clear.checked=false;});
-        form.onsubmit=async(ev)=>{ev.preventDefault();const btn=form.querySelector('button[type="submit"]');btn.disabled=true;try{const raw=formObj(form);const file=form.querySelector('[name="photo_file"]')?.files?.[0];const payload={name:raw.name,gender:raw.gender,dob:raw.dob,phone:raw.phone,aadhaar_number:raw.aadhaar_number,school_name:raw.school_name,admission_date:raw.admission_date,status:raw.status,address:raw.address,parent:{name:raw.parent_name,relationship:raw.parent_relationship,phone:raw.parent_phone,email:raw.parent_email,address:raw.parent_address}};if(file){const up=await Api.upload('/uploads/photo',file);payload.photo=up.photo;}else if(form.querySelector('[name="photo_clear"]')?.checked){payload.photo=null;}if(String(raw.password||'').trim())payload.password=raw.password;await Api.put(`/students/${id}`,payload);m.remove();U.toast('Student updated');load();}catch(x){U.toast(x.message||'Could not update student','error')}finally{btn.disabled=false;}};
+        form.onsubmit=async(ev)=>{ev.preventDefault();const btn=form.querySelector('button[type="submit"]');btn.disabled=true;try{const raw=formObj(form);const file=form.querySelector('[name="photo_file"]')?.files?.[0];const payload={name:raw.name,gender:raw.gender,dob:raw.dob,phone:raw.phone,aadhaar_number:raw.aadhaar_number,school_name:raw.school_name,admission_date:raw.admission_date,status:raw.status,address:raw.address,parent:{name:raw.parent_name,relationship:raw.parent_relationship,phone:raw.parent_phone,email:raw.parent_email,address:raw.parent_address}};if(file){const up=await Api.upload('/uploads/photo', file, 'photo', btn);payload.photo=up.photo;}else if(form.querySelector('[name="photo_clear"]')?.checked){payload.photo=null;}if(String(raw.password||'').trim())payload.password=raw.password;await Api.put(`/students/${id}`,payload);m.remove();U.toast('Student updated');load();}catch(x){U.toast(x.message||'Could not update student','error')}finally{btn.disabled=false;}};
       } else if (e.target.dataset.idcard) {
         const m=U.modal('Student ID Card', idCard(st,'student')); bindIdCardDownload(m,st,'student');
       } else {
@@ -858,7 +858,7 @@ const Page = (() => {
       if(!String(data.password||'').trim()) return U.toast('Generate or enter a password before registering.','error');
       submit&&(submit.disabled=true);
       try{
-        if(file){const up=await Api.upload('/uploads/photo',file);data.photo=up.photo;}
+        if(file){const up=await Api.upload('/uploads/photo', file, 'photo', submit);data.photo=up.photo;}
         delete data.photo_file;
         if(kind==='teacher'){
           const r=await Api.post('/teachers',data);
@@ -2109,10 +2109,10 @@ const Page = (() => {
         if(id){
           await Api.put(`/${kind}/${id}`, payload);
           if(kind==='classwork' && files.length){
-            await Api.uploadFields(`/classwork/${id}/attachments`,{file:files});
+            await Api.uploadFields(`/classwork/${id}/attachments`, {file: files}, button);
           }
         } else if(kind==='classwork' && files.length){
-          await Api.uploadFields('/classwork',{...payload,attachments:files});
+          await Api.uploadFields('/classwork', {...payload, attachments: files}, button);
         } else {
           await Api.post(`/${kind}`, payload);
         }
@@ -2218,7 +2218,7 @@ const Page = (() => {
       const rows=await Api.get('/student/complaints');
       fill(body,rows.map(c=>`<tr><td>${U.date(c.complaint_date)}</td><td>${U.esc(c.subject)}</td><td>${U.esc(c.description)}</td><td>${U.esc(c.class_id?'Class mentioned':'Class not mentioned')}</td><td><span class="badge ${c.status==='resolved'?'paid':c.status==='in_progress'?'active':'due'}">${U.esc(c.status.replace('_',' '))}</span></td><td>${U.esc(c.admin_note||'—')}</td></tr>`).join('')||tableEmpty(6,'You have not submitted any complaints yet.'));
     };
-    form?.addEventListener('submit',async e=>{e.preventDefault();const btn=form.querySelector('button[type="submit"]');if(btn)btn.disabled=true;try{const data=formObj(form);data.mention_class=Boolean(mention?.checked);if(!data.mention_class)delete data.class_id;await Api.post('/student/complaints',data);form.reset();form.querySelector('[name="complaint_date"]').value=U.today();syncClass();U.toast('Complaint submitted successfully');load()}catch(x){U.toast(x.message,'error')}finally{if(btn)btn.disabled=false}});
+    form?.addEventListener('submit',async e=>{e.preventDefault();const btn=form.querySelector('button[type="submit"]');if(btn)btn.disabled=true;try{const data=formObj(form);data.mention_class=Boolean(mention?.checked);if(!data.mention_class)delete data.class_id;await window.RMCTIMotion.withButtonProgress(btn, () => Api.post('/student/complaints', data));form.reset();form.querySelector('[name="complaint_date"]').value=U.today();syncClass();U.toast('Complaint submitted successfully');load()}catch(x){U.toast(x.message,'error')}finally{if(btn)btn.disabled=false}});
     const dateInput=form?.querySelector('[name="complaint_date"]');if(dateInput&&!dateInput.value)dateInput.value=U.today();await load();
   }
   async function attachmentsPage() {
@@ -2266,8 +2266,7 @@ const Page = (() => {
       try{
         const fd=new FormData(form);
         if(fd.get('target_type')==='all'){fd.delete('target_student_id');fd.delete('target_class_id');}
-        const r=await fetch(`${API}/admin/attachments`,{method:'POST',credentials:'include',headers:Api.csrfHeaders(),body:fd});
-        const d=await r.json().catch(()=>({}));if(!r.ok||d.success===false)throw Error(d.message||'Upload failed');
+        await Api.uploadForm('/admin/attachments', fd, btn);
         form.reset();syncTarget();U.toast('File sent successfully');await load();
       }catch(x){U.toast(x.message||'Could not upload file','error')}finally{btn.disabled=false;}
     });

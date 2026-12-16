@@ -30,7 +30,7 @@
         document_type: form.elements.document_type.value,
         registration_number: registrationNumber,
         file
-      });
+      }, submit);
       status.textContent = 'Official document uploaded.';
       form.reset();
     } catch (error) {

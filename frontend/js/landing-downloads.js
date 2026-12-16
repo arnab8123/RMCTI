@@ -64,6 +64,7 @@
         setField('password', studentDocument);
         setField('month', receipt);
         dialog.showModal();
+        window.RMCTIMotion?.openFrom(dialog, officialButton);
         form.elements[studentDocument ? 'student_id' : 'registration_number'].focus();
     }
 
@@ -79,10 +80,17 @@
         }
 
         officialButton.addEventListener('click', () => {
-            if (panel.hidden) setDisclosure(officialButton, panel, true);
-            else closeOfficial();
+            if (!panel.hidden) {
+                closeOfficial();
+                return;
+            }
+            setDisclosure(officialButton, panel, true);
+            window.RMCTIMotion?.openFrom(panel, officialButton);
         });
-        downloadButton.addEventListener('click', () => setDisclosure(downloadButton, options, options.hidden));
+        downloadButton.addEventListener('click', () => {
+            setDisclosure(downloadButton, options, options.hidden);
+            if (!options.hidden) window.RMCTIMotion?.openFrom(options, downloadButton);
+        });
         menu.addEventListener('focusout', event => {
             if (event.relatedTarget && !menu.contains(event.relatedTarget)) closeOfficial();
         });

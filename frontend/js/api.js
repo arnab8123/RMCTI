@@ -36,37 +36,47 @@ const Api = {
     return this.req(p + (s.toString() ? "?" + s : ""));
   },
   post(p, b) { return this.req(p, {method:"POST", body:JSON.stringify(b)}); },
-  upload(p, file, field="photo") {
-    const h = this.csrfHeaders();
-    const fd = new FormData();
-    fd.append(field, file);
-    return fetch(API + p, {method:"POST", credentials:"include", headers:h, body:fd}).then(async r => {
-      let d = {};
-      try { d = await r.json(); } catch {}
-      if (r.status === 401) {
-        sessionStorage.clear();
-        localStorage.removeItem("rmcti_user");
-        location.href = "../login.html";
-        throw Error("Session expired");
-      }
-      if (!r.ok || d.success === false) throw Error(d.message || "Upload failed");
-      return d.data;
-    });
+  upload(p, file, field = "photo", button) {
+    return this.uploadFields(p, {[field]: file}, button);
   },
-  uploadFields(p, fields = {}) {
-    const h = this.csrfHeaders();
-    const fd = new FormData();
-    Object.entries(fields).forEach(([k,v]) => {
-      if (v === undefined || v === null) return;
-      if (Array.isArray(v)) v.forEach(item => { if (item !== undefined && item !== null) fd.append(k,item); });
-      else fd.append(k,v);
+  uploadFields(p, fields = {}, button) {
+    const form = new FormData();
+    Object.entries(fields).forEach(([key, value]) => {
+      for (const item of Array.isArray(value) ? value : [value]) {
+        if (item !== undefined && item !== null) form.append(key, item);
+      }
     });
-    return fetch(API + p, {method:"POST", credentials:"include", headers:h, body:fd}).then(async r => {
-      let d = {}; try { d = await r.json(); } catch {}
-      if (r.status === 401) { sessionStorage.clear(); localStorage.removeItem("rmcti_user"); location.href = "../login.html"; throw Error("Session expired"); }
-      if (!r.ok || d.success === false) throw Error(d.message || "Upload failed");
-      return d.data;
-    });
+    return this.uploadForm(p, form, button);
+  },
+  uploadForm(path, form, button) {
+    const upload = async (reportProgress) => {
+      const response = await new Promise((resolve, reject) => {
+        const request = new XMLHttpRequest();
+        request.open('POST', API + path);
+        request.withCredentials = true;
+        request.responseType = 'json';
+        Object.entries(this.csrfHeaders()).forEach(([key, value]) => request.setRequestHeader(key, value));
+        request.upload.addEventListener('progress', (event) => {
+          if (event.lengthComputable && event.total > 0) reportProgress(event.loaded / event.total);
+        });
+        request.addEventListener('load', () => resolve(request));
+        request.addEventListener('error', () => reject(new Error('Could not reach the upload service.')));
+        request.addEventListener('abort', () => reject(new Error('Upload cancelled.')));
+        request.send(form);
+      });
+      if (response.status === 401) {
+        sessionStorage.clear();
+        localStorage.removeItem('rmcti_user');
+        location.href = '../login.html';
+        throw new Error('Session expired');
+      }
+      const data = response.response;
+      if (response.status < 200 || response.status >= 300 || !data || data.success === false) {
+        throw new Error(data?.message || 'Upload failed');
+      }
+      return data.data;
+    };
+    return window.RMCTIMotion?.withButtonProgress(button, upload, 'Uploading') ?? upload(() => {});
   },
   put(p, b) { return this.req(p, {method:"PUT", body:JSON.stringify(b)}); },
   del(p) { return this.req(p, {method:"DELETE"}); }
