@@ -27,7 +27,8 @@ header.fixed .landing-official [data-official-toggle]::after {
 .landing-official-panel {
     position: absolute;
     top: 100%;
-    inset-inline-end: 0;
+    left: 50%;
+    transform: translateX(-50%);
     width: 14rem;
     padding: 0.35rem;
     border: 1px solid rgba(158, 100, 41, 0.25);
@@ -37,7 +38,9 @@ header.fixed .landing-official [data-official-toggle]::after {
     box-shadow: 0 12px 32px var(--shadow);
 }
 
-.landing-official-panel button {
+.landing-official-panel :is(button, a) {
+    display: flex;
+    align-items: center;
     width: 100%;
     min-height: 2.5rem;
     padding: 0.4rem 0.7rem;
@@ -47,7 +50,7 @@ header.fixed .landing-official [data-official-toggle]::after {
     font-weight: 600;
 }
 
-.landing-official-panel button:hover,
+.landing-official-panel :is(button, a):is(:hover, :focus-visible),
 .landing-official-panel [aria-expanded="true"] {
     background: rgba(190, 129, 55, 0.15);
 }
@@ -60,9 +63,6 @@ header.fixed .landing-official [data-official-toggle]::after {
 .landing-official-mobile .landing-official-panel {
     top: auto;
     bottom: calc(100% + 0.35rem);
-    inset-inline-end: auto;
-    left: 50%;
-    transform: translateX(-50%);
     width: min(14rem, calc(100vw - 2rem));
     max-height: 46dvh;
     overflow: auto;

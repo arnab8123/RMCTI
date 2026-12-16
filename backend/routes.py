@@ -572,6 +572,86 @@ def _effective_class_schedule_bulk(classes, start_date, days=7, *, staff=None):
                                     [allocation for allocation, _ in staff], teachers)
 
 
+def _attendance_with_absences(rows, start, end, *, class_ids=None, student_id=None, now=None):
+    """Count missing marks for ended timetable sessions without writing attendance records."""
+    now = now or datetime.now(ZoneInfo("Asia/Kolkata"))
+    end = min(end, now.date() + timedelta(days=1))
+    if start >= end:
+        return rows
+
+    def local_time(value):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(now.tzinfo)
+
+    enrollments = StudentClass.query.join(Student, Student.id == StudentClass.student_id).filter(
+        or_(StudentClass.completed_at.is_not(None),
+            and_(StudentClass.status == "active", Student.status == "active")),
+        or_(StudentClass.assigned_at.is_(None), StudentClass.assigned_at <
+            datetime.combine(end, time.min, now.tzinfo).astimezone(timezone.utc).replace(tzinfo=None)),
+        or_(StudentClass.completed_at.is_(None), StudentClass.completed_at >=
+            datetime.combine(start, time.min, now.tzinfo).astimezone(timezone.utc).replace(tzinfo=None)),
+    )
+    if class_ids is not None:
+        enrollments = enrollments.filter(StudentClass.class_id.in_(class_ids))
+    if student_id is not None:
+        enrollments = enrollments.filter(StudentClass.student_id == student_id)
+
+    enrolled_by_class = defaultdict(list)
+    for assignment, admission_date in enrollments.with_entities(StudentClass, Student.admission_date):
+        joined = local_time(assignment.assigned_at)
+        if joined is None and admission_date is not None:
+            joined = datetime.combine(admission_date, time.min, now.tzinfo)
+        if joined is not None:
+            enrolled_by_class[assignment.class_id].append(
+                (assignment.student_id, joined, local_time(assignment.completed_at)))
+    if not enrolled_by_class:
+        return rows
+
+    courses = Class.query.filter(Class.id.in_(enrolled_by_class), Class.status == "active").all()
+    staff = (db.session.query(TeacherClass, Teacher)
+        .join(Teacher, Teacher.id == TeacherClass.teacher_id)
+        .filter(TeacherClass.class_id.in_([course.id for course in courses]), TeacherClass.status == "active").all())
+    # Permanent edits overwrite recurring slots. Only infer sessions for the version we can date.
+    known_since = {allocation.id: local_time(allocation.updated_at or allocation.created_at)
+                   for allocation, _ in staff}
+    schedules = _effective_class_schedule_bulk(courses, start, (end - start).days, staff=staff)
+    marked = {(row.class_id, row.student_id, row.attendance_date, row.session_start_time, row.session_end_time)
+              for row in rows}
+    absences = []
+    for course_id, schedule in schedules.items():
+        sessions_by_day = defaultdict(set)
+        for slot in schedule:
+            if slot["start_time"] and slot["end_time"]:
+                sessions_by_day[slot["date"]].add((time.fromisoformat(slot["start_time"]),
+                                                    time.fromisoformat(slot["end_time"])))
+        for slot in schedule:
+            if not slot["start_time"] or not slot["end_time"]:
+                continue
+            day = date.fromisoformat(slot["date"])
+            begins = time.fromisoformat(slot["start_time"])
+            ends = time.fromisoformat(slot["end_time"])
+            starts_at = datetime.combine(day, begins, now.tzinfo)
+            allocation_start = known_since.get(slot["allocation_id"])
+            if (now <= datetime.combine(day, ends, now.tzinfo) or
+                    (slot["kind"] == "regular" and allocation_start and day < allocation_start.date())):
+                continue
+            for sid, joined, completed in enrolled_by_class[course_id]:
+                if joined > starts_at or (completed is not None and completed <= starts_at):
+                    continue
+                key = (course_id, sid, day, begins, ends)
+                # Date-only legacy marks cover the day when it contains one session.
+                if key in marked or (len(sessions_by_day[slot["date"]]) == 1 and
+                                     (course_id, sid, day, None, None) in marked):
+                    continue
+                marked.add(key)
+                absences.append(SimpleNamespace(class_id=course_id, student_id=sid, attendance_date=day,
+                    session_start_time=begins, session_end_time=ends, status="absent", marker_teacher_pk=None))
+    return [*rows, *absences]
+
+
 def _resolve_class_schedules(classes, start_date, days, week_starts, overrides, allocations, teachers):
     class_ids = [course.id for course in classes]
     end_date = start_date + timedelta(days=days)
@@ -1322,7 +1402,7 @@ def admin_report_summary():
     return ok(_institute_month_summary(month))
 
 
-def _institute_month_summary(month, active_students=None):
+def _institute_month_summary(month, active_students=None, *, attendance_rows=None):
     next_month = (month + timedelta(days=32)).replace(day=1)
 
     collection = (db.session.query(func.coalesce(func.sum(FeePayment.amount), 0))
@@ -1355,9 +1435,9 @@ def _institute_month_summary(month, active_students=None):
                 partial_count += 1
                 partial_balance += current["balance"]
 
-    attendance_rows = (Attendance.query
-        .filter(Attendance.attendance_date >= month, Attendance.attendance_date < next_month)
-        .all())
+    if attendance_rows is None:
+        attendance_rows = _attendance_with_absences(Attendance.query.filter(
+            Attendance.attendance_date >= month, Attendance.attendance_date < next_month).all(), month, next_month)
     class_ids = {x.class_id for x in attendance_rows}
     class_rows = {c.id: c for c in Class.query.filter(Class.id.in_(class_ids or [-1])).all()}
     subject_ids = {c.subject_id for c in class_rows.values()}
@@ -1418,8 +1498,11 @@ def _institute_report_payload(month):
     period = date.fromisoformat(month + "-01")
     next_period = (period + timedelta(days=32)).replace(day=1)
     student_rows = Student.query.order_by(Student.name, Student.id).all()
+    students_by_id = {student.id: student for student in student_rows}
     active_students = [student for student in student_rows if student.status == "active"]
-    summary = _institute_month_summary(period, active_students)
+    attendance_rows = _attendance_with_absences(Attendance.query.filter(
+        Attendance.attendance_date >= period, Attendance.attendance_date < next_period).all(), period, next_period)
+    summary = _institute_month_summary(period, active_students, attendance_rows=attendance_rows)
 
     student_course_rows = (db.session.query(StudentClass.student_id, Class.class_name, Class.batch, Subject.name)
         .join(Class, Class.id == StudentClass.class_id).join(Subject, Subject.id == Class.subject_id)
@@ -1445,7 +1528,9 @@ def _institute_report_payload(month):
     teacher_counts_by_class = dict(db.session.query(TeacherClass.class_id, func.count(func.distinct(TeacherClass.teacher_id)))
         .filter(TeacherClass.status == "active").group_by(TeacherClass.class_id).all())
     classes = []
+    courses_by_id = {}
     for c, subject in Class.query.join(Subject, Subject.id == Class.subject_id).order_by(Class.class_name, Class.batch).with_entities(Class, Subject.name).all():
+        courses_by_id[c.id] = (c, subject)
         classes.append({"course": c.class_name, "batch": c.batch, "subject": subject,
             "status": c.status, "course_type": c.course_type,
             "room": c.room, "capacity": c.max_students,
@@ -1468,15 +1553,14 @@ def _institute_report_payload(month):
         "amount": float(p.amount or 0), "discount": float(p.discount_amount or 0),
         "method": p.payment_method} for p, s in payment_rows]
 
-    attendance_rows = (db.session.query(Attendance, Student, Class, Subject.name)
-        .join(Student, Student.id == Attendance.student_id)
-        .join(Class, Class.id == Attendance.class_id)
-        .join(Subject, Subject.id == Class.subject_id)
-        .filter(Attendance.attendance_date >= period, Attendance.attendance_date < next_period)
-        .order_by(Attendance.attendance_date, Class.class_name, Student.name, Attendance.id).all())
-    attendance_records = [{"date": a.attendance_date.isoformat(), "student": s.name,
-        "student_id": s.student_id, "course": c.class_name, "batch": c.batch,
-        "subject": subject, "status": a.status, "class_id": c.id} for a, s, c, subject in attendance_rows]
+    attendance_records = []
+    for mark in attendance_rows:
+        student = students_by_id[mark.student_id]
+        course, subject = courses_by_id[mark.class_id]
+        attendance_records.append({"date": mark.attendance_date.isoformat(), "student": student.name,
+            "student_id": student.student_id, "course": course.class_name, "batch": course.batch,
+            "subject": subject, "status": mark.status, "class_id": course.id})
+    attendance_records.sort(key=lambda row: (row["date"], row["course"], row["student"]))
 
     complaint_rows = (db.session.query(Complaint, Student)
         .join(Student, Student.id == Complaint.student_id)
@@ -1527,7 +1611,7 @@ def _institute_report_payload(month):
 
 def _monthly_excel_registers(start, end, start_utc, end_utc, attendance, payments, complaints):
     """Find courses and people linked to the month's activity and recorded assignments."""
-    student_ids = {row.student_pk for row in attendance} | {row.student_pk for row in payments}
+    student_ids = {row.student_id for row in attendance} | {row.student_pk for row in payments}
     student_ids.update(row.student_pk for row in complaints)
     class_ids = {row.class_id for row in attendance}
     class_ids.update(row.class_id for row in complaints if row.class_id is not None)
@@ -1538,11 +1622,11 @@ def _monthly_excel_registers(start, end, start_utc, end_utc, attendance, payment
     sessions = defaultdict(set)
     teacher_marks = defaultdict(int)
     for mark in attendance:
-        course_students[mark.class_id].add(mark.student_pk)
-        student_courses[mark.student_pk].add(mark.class_id)
+        course_students[mark.class_id].add(mark.student_id)
+        student_courses[mark.student_id].add(mark.class_id)
         status_index = 0 if mark.status == "present" else 1
         course_marks[mark.class_id][status_index] += 1
-        student_marks[mark.student_pk][status_index] += 1
+        student_marks[mark.student_id][status_index] += 1
         sessions[mark.class_id].add((mark.attendance_date, mark.session_start_time, mark.session_end_time))
         if mark.marker_teacher_pk is not None:
             teacher_marks[mark.marker_teacher_pk] += 1
@@ -1672,11 +1756,12 @@ def _monthly_excel_records(month):
         .order_by(FeePayment.payment_date, FeePayment.id).all())
     attendance = (db.session.query(Attendance.attendance_date, Attendance.class_id,
                                    Attendance.session_start_time, Attendance.session_end_time, Attendance.status,
-                                   Attendance.student_id.label("student_pk"),
+                                   Attendance.student_id,
                                    Teacher.id.label("marker_teacher_pk"))
         .outerjoin(Teacher, Teacher.user_id == Attendance.marked_by)
         .filter(Attendance.attendance_date >= start, Attendance.attendance_date < end)
         .order_by(Attendance.attendance_date, Attendance.session_start_time, Attendance.id).all())
+    attendance = _attendance_with_absences(attendance, start, end)
     complaints = (db.session.query(Complaint.complaint_date, Complaint.id, Student.student_id,
                                    Class.class_name, Class.batch, Complaint.status,
                                    Student.id.label("student_pk"), Complaint.class_id)
@@ -1805,7 +1890,8 @@ def admin_analytics():
         student_growth.append(running)
 
     month_start = months[0]
-    attendance_rows = Attendance.query.filter(Attendance.attendance_date >= month_start).all()
+    attendance_rows = _attendance_with_absences(Attendance.query.filter(
+        Attendance.attendance_date >= month_start).all(), month_start, today_ist() + timedelta(days=1))
     class_ids = {x.class_id for x in attendance_rows}
     classes = {c.id: c for c in Class.query.filter(Class.id.in_(class_ids or [-1])).all()}
     subjects = {s.id: s for s in Subject.query.filter(Subject.id.in_({c.subject_id for c in classes.values()} or {-1})).all()}
@@ -2524,17 +2610,19 @@ def admin_student_attendance(id):
     except ValueError:
         return err("Invalid month. Use YYYY-MM")
     next_month=(month_start+timedelta(days=32)).replace(day=1)
-    rows=(Attendance.query.filter(Attendance.student_id==id,Attendance.attendance_date>=month_start,Attendance.attendance_date<next_month)
-          .order_by(Attendance.attendance_date.asc(),Attendance.class_id.asc()).all())
+    rows = _attendance_with_absences(Attendance.query.filter(Attendance.student_id == id,
+        Attendance.attendance_date >= month_start, Attendance.attendance_date < next_month).all(),
+        month_start, next_month, student_id=id)
+    courses = {course.id: (course, subject) for course, subject in db.session.query(Class, Subject.name)
+        .outerjoin(Subject, Subject.id == Class.subject_id).filter(Class.id.in_({r.class_id for r in rows}))}
     # A calendar has one colour per date. If a student has multiple course records
     # on the same date, mark the date absent if any course was absent; otherwise present.
     grouped={}
-    for r in rows:
+    for r in sorted(rows, key=lambda row: (row.attendance_date, row.class_id)):
         item=grouped.setdefault(r.attendance_date.isoformat(),{"status":"present","courses":[]})
         if r.status=="absent": item["status"]="absent"
-        c=Class.query.get(r.class_id)
-        sub=subject_obj(c.subject_id) if c else None
-        item["courses"].append({"class_id":r.class_id,"course":c.class_name if c else "","batch":c.batch if c else "","subject":sub.name if sub else "","status":r.status})
+        c, subject = courses[r.class_id]
+        item["courses"].append({"class_id":r.class_id,"course":c.class_name,"batch":c.batch,"subject":subject or "","status":r.status})
     return ok({"student":{"id":s.id,"student_id":s.student_id,"name":s.name},"month":month_start.strftime("%Y-%m"),"records":grouped})
 
 @api.get("/admin/classes/<int:class_id>/attendance/history")
@@ -2543,26 +2631,40 @@ def admin_class_attendance_history(class_id):
     c=Class.query.get(class_id)
     if not c:return err("Course not found",404)
     if c.status!="active":return err("Course is inactive",404)
-    # Keep history reads fast: do not synchronously backfill 180 days of sessions
-    # (which caused one query per scheduled day/session on every popup open).
-    # Missing-attendance backfills should be run as a bounded maintenance task,
-    # not as part of a user-facing GET request.
-    date_filter=request.args.get("date","").strip()
-    from_date=request.args.get("from","").strip()
-    to_date=request.args.get("to","").strip()
-    query=Attendance.query.filter_by(class_id=class_id)
+    return _class_attendance_history(c, default_start=today_ist() - timedelta(days=29))
+
+
+def _class_attendance_history(course, *, default_start=None):
+    date_filter = request.args.get("date", "").strip()
+    from_date = request.args.get("from", "").strip()
+    to_date = request.args.get("to", "").strip()
+    today = today_ist()
+    query = Attendance.query.filter_by(class_id=course.id)
     try:
-        if not date_filter and not from_date and not to_date:
-            to_date = datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
-            from_date = (datetime.now(ZoneInfo("Asia/Kolkata")).date()-timedelta(days=29)).isoformat()
         if date_filter:
-            query=query.filter(Attendance.attendance_date==date.fromisoformat(date_filter))
-        elif from_date or to_date:
-            if from_date: query=query.filter(Attendance.attendance_date>=date.fromisoformat(from_date))
-            if to_date: query=query.filter(Attendance.attendance_date<=date.fromisoformat(to_date))
-    except ValueError:
+            lower = upper = date.fromisoformat(date_filter)
+        else:
+            lower = date.fromisoformat(from_date) if from_date else None
+            upper = date.fromisoformat(to_date) if to_date else None
+            if lower is None and upper is None and default_start is not None:
+                lower, upper = default_start, today
+        if lower is not None:
+            query = query.filter(Attendance.attendance_date >= lower)
+        if upper is not None:
+            query = query.filter(Attendance.attendance_date <= upper)
+        end = min(upper or today, today) + timedelta(days=1)
+    except (ValueError, OverflowError):
         return err("Invalid attendance date")
-    records=query.order_by(Attendance.attendance_date.desc(),Attendance.student_id.asc()).limit(_bounded_limit(1000,2000)).all()
+    limit = _bounded_limit(1000, 2000)
+    records = query.order_by(Attendance.attendance_date.desc(), Attendance.student_id.asc()).limit(limit + 1).all()
+    start = max(lower or date.min, _enrollment_ist_date(course.created_at) or today)
+    if len(records) > limit:
+        # Older records are outside the page. Avoid treating truncated rows as missing marks.
+        start = max(start, records[-1].attendance_date + timedelta(days=1))
+    records = _attendance_with_absences(records, start, end, class_ids=[course.id])
+    records.sort(key=lambda row: (-row.attendance_date.toordinal(), row.student_id,
+                                  row.session_start_time or time.min))
+    records = records[:limit]
     student_ids={r.student_id for r in records}
     students={s.id:s for s in Student.query.filter(Student.id.in_(student_ids)).all()} if student_ids else {}
     grouped={}
@@ -2590,8 +2692,8 @@ def admin_class_attendance_history(class_id):
             "students":items
         })
     days.sort(key=lambda x:(x["date"],x.get("start_time") or ""),reverse=True)
-    sub=subject_obj(c.subject_id)
-    return ok({"class_id":class_id,"class_name":c.class_name,"batch":c.batch,"subject":sub.name if sub else "","history":days})
+    sub=subject_obj(course.subject_id)
+    return ok({"class_id":course.id,"class_name":course.class_name,"batch":course.batch,"subject":sub.name if sub else "","history":days})
 
 @api.put("/admin/classes/<int:class_id>/attendance")
 @roles("admin")
@@ -3609,26 +3711,12 @@ def my_classes():
         StudentClass.class_id.in_(class_ids or [-1]),
         StudentClass.status=="active"
     ).group_by(StudentClass.class_id).all())
-    attendance_rows = Attendance.query.filter(
-        Attendance.class_id.in_(class_ids or [-1]),
-        Attendance.attendance_date==now.date()
-    ).all()
-    attendance_counts = {}
-    attendance_students_by_session = {}
-    for ar in attendance_rows:
-        key=(ar.class_id, ar.session_start_time, ar.session_end_time)
-        attendance_counts[key]=attendance_counts.get(key,0)+1
-        attendance_students_by_session.setdefault(key, set()).add(ar.student_id)
-
-    enrolled_by_class = {cid: [] for cid in class_ids}
-    for student_id, class_id in db.session.query(
-        StudentClass.student_id, StudentClass.class_id
-    ).filter(
-        StudentClass.class_id.in_(class_ids or [-1]),
-        StudentClass.status == "active",
-    ).all():
-        enrolled_by_class.setdefault(class_id, []).append(student_id)
-    attendance_rows_to_add = []
+    attendance_rows = _attendance_with_absences(Attendance.query.filter(
+        Attendance.class_id.in_(class_ids), Attendance.attendance_date == now.date()).all(),
+        now.date(), now.date() + timedelta(days=1), class_ids=class_ids, now=now)
+    attendance_counts = defaultdict(set)
+    for row in attendance_rows:
+        attendance_counts[(row.class_id, row.session_start_time, row.session_end_time)].add(row.student_id)
 
     for a in allocations:
         if a.class_id in seen_class_ids:continue
@@ -3641,30 +3729,11 @@ def my_classes():
         sessions=[]
         total_students=int(student_counts.get(a.class_id,0))
         for row in todays:
-            marked=attendance_counts.get((
-                a.class_id,
-                datetime.strptime(row["start_time"],"%H:%M").time(),
-                datetime.strptime(row["end_time"],"%H:%M").time()
-            ),0)
-            sh,sm=map(int,row["start_time"].split(":")); eh,em=map(int,row["end_time"].split(":"))
-            st=now.replace(hour=sh,minute=sm,second=0,microsecond=0)
-            et=now.replace(hour=eh,minute=em,second=0,microsecond=0)
-            active=st<=now<=et
-            # Once the scheduled session has ended, close any unsubmitted attendance
-            # as absent for every active student rather than leaving the session uncounted.
-            if now > et and total_students:
-                session_key=(a.class_id,st.time(),et.time())
-                existing_ids=attendance_students_by_session.setdefault(session_key,set())
-                enrolled=enrolled_by_class.get(a.class_id,[])
-                missing=[sid for sid in enrolled if sid not in existing_ids]
-                attendance_rows_to_add.extend(
-                    Attendance(student_id=sid,class_id=a.class_id,attendance_date=now.date(),session_start_time=st.time(),session_end_time=et.time(),status="absent",marked_by=t.user_id)
-                    for sid in missing
-                )
-                existing_ids.update(missing)
-                if missing:
-                    attendance_counts[session_key]=len(existing_ids)
-                    marked=len(existing_ids)
+            start_time = time.fromisoformat(row["start_time"])
+            end_time = time.fromisoformat(row["end_time"])
+            marked = len(attendance_counts[(a.class_id, start_time, end_time)])
+            now_time = now.time().replace(second=0, microsecond=0)
+            active = start_time <= now_time <= end_time
             sessions.append({**row,"active":active,"marked_count":marked,"student_count":total_students,
                              "attendance_complete":total_students==0 or marked>=total_students})
         current=next((x for x in sessions if x["active"]),None)
@@ -3684,20 +3753,7 @@ def my_classes():
         total_students=int(student_counts.get(ex.class_id,0))
         st=ex.start_time; et=ex.end_time
         now_t=now.time().replace(second=0,microsecond=0)
-        marked=attendance_counts.get((ex.class_id,st,et),0)
-        if now.time().replace(tzinfo=None) > et and total_students:
-            session_key=(ex.class_id,st,et)
-            existing_ids=attendance_students_by_session.setdefault(session_key,set())
-            enrolled=enrolled_by_class.get(ex.class_id,[])
-            missing=[sid for sid in enrolled if sid not in existing_ids]
-            attendance_rows_to_add.extend(
-                Attendance(student_id=sid,class_id=ex.class_id,attendance_date=now.date(),session_start_time=st,session_end_time=et,status="absent",marked_by=t.user_id)
-                for sid in missing
-            )
-            existing_ids.update(missing)
-            if missing:
-                attendance_counts[session_key]=len(existing_ids)
-                marked=len(existing_ids)
+        marked = len(attendance_counts[(ex.class_id, st, et)])
         session={"date":now.date().isoformat(),"allocation_id":None,"teacher_id":t.id,
                  "teacher_name":t.name,"start_time":st.strftime("%H:%M"),"end_time":et.strftime("%H:%M"),
                  "day_of_week":now.weekday(),"room":item.get("room"),"kind":"extra",
@@ -3707,9 +3763,6 @@ def my_classes():
         item["attendance_active"]=session["active"];item["attendance_complete"]=session["attendance_complete"]
         item["attendance_schedule"]=session
         out.append(item)
-    if attendance_rows_to_add:
-        db.session.add_all(attendance_rows_to_add)
-        db.session.commit()
     out.sort(key=lambda x:(not x.get("attendance_active",False),
                            x.get("attendance_schedule",{}).get("start_time") or "99:99",
                            x.get("class_name","").lower()))
@@ -3784,51 +3837,8 @@ def attendance_history(class_id):
     c=Class.query.get(class_id)
     if not c or c.status!="active":return err("Course not found",404)
 
-    date_filter=request.args.get("date","").strip()
-    from_date=request.args.get("from","").strip()
-    to_date=request.args.get("to","").strip()
+    return _class_attendance_history(c)
 
-    query=Attendance.query.filter_by(class_id=class_id)
-    try:
-        if date_filter:
-            query=query.filter(Attendance.attendance_date==date.fromisoformat(date_filter))
-        elif from_date or to_date:
-            if from_date: query=query.filter(Attendance.attendance_date>=date.fromisoformat(from_date))
-            if to_date: query=query.filter(Attendance.attendance_date<=date.fromisoformat(to_date))
-    except ValueError:
-        return err("Invalid attendance date")
-
-    records=query.order_by(Attendance.attendance_date.desc(),Attendance.student_id.asc()).limit(_bounded_limit(1000,2000)).all()
-    student_ids={r.student_id for r in records}
-    students={s.id:s for s in Student.query.filter(Student.id.in_(student_ids)).all()} if student_ids else {}
-
-    grouped={}
-    for r in records:
-        day=r.attendance_date.isoformat()
-        start=r.session_start_time.strftime("%H:%M") if r.session_start_time else None
-        end=r.session_end_time.strftime("%H:%M") if r.session_end_time else None
-        key=(day,start,end)
-        grouped.setdefault(key,[]).append({
-            "student_id":students[r.student_id].student_id if r.student_id in students else "",
-            "name":students[r.student_id].name if r.student_id in students else "Unknown",
-            "status":r.status
-        })
-    days=[]
-    for (day,start,end),items in grouped.items():
-        items.sort(key=lambda x:x["name"].lower())
-        days.append({
-            "date":day,
-            "day":date.fromisoformat(day).strftime("%A"),
-            "start_time":start,
-            "end_time":end,
-            "present":sum(1 for x in items if x["status"]=="present"),
-            "absent":sum(1 for x in items if x["status"]=="absent"),
-            "students":items
-        })
-    days.sort(key=lambda x:(x["date"],x.get("start_time") or ""),reverse=True)
-    return ok({"class_id":class_id,"class_name":c.class_name,
-               "batch":c.batch,"subject":(subject_obj(c.subject_id).name if subject_obj(c.subject_id) else ""),
-               "history":days})
 
 @api.get("/homework")
 @roles("admin","teacher","student")

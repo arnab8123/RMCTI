@@ -13,6 +13,7 @@ TITLE = "Monthly Institute Report"
 SCOPE = (
     "Fees cover the selected fee month, including payments posted on other dates.",
     "Attendance, complaints and enquiries cover the selected month. Registers show current records.",
+    "Unmarked attendance for ended scheduled classes counts as absent.",
 )
 TOPICS = {
     "finance": "Fees and collections",
@@ -31,7 +32,7 @@ METRICS = (
     ("partial_balance", "Partial payment balance"), ("late_fines", "Late fines on pending balances"),
     ("payments_count", "Fee transactions"), ("paid_students", "Students paid in full"),
     ("pending_students", "Students with outstanding fees"),
-    ("attendance_present", "Present marks"), ("attendance_absent", "Absent marks"),
+    ("attendance_present", "Present"), ("attendance_absent", "Absent"),
     ("attendance_percent", "Attendance rate"),
     ("complaints", "Complaints received"), ("open_complaints", "Unresolved complaints received"),
     ("enquiries", "Website enquiries received"), ("new_enquiries", "New enquiries to review"),
@@ -78,7 +79,8 @@ def generate_narrative(facts_json):
         "operations and follow-up. Each value is one plain-text paragraph of at most 45 words. "
         "Use only the supplied figures and make the follow-up specific to the actual figures. "
         "Cash received and total credited are different. Current active counts are a snapshot. "
-        "A missing attendance rate means there are no marks. Mention no tools, provider, or generation method. "
+        "Absences include unmarked attendance for ended scheduled classes. A missing rate means there is no attendance to count. "
+        "Mention no tools, provider, or generation method. "
         "Use English, with no markdown, headings or invented trends, names or targets.",
         deadline=time.monotonic() + 15,
         generation_options={"responseMimeType": "application/json", "responseSchema": schema, "maxOutputTokens": 900},
@@ -102,9 +104,9 @@ def factual_narrative(facts):
         f"Outstanding fees are ₹{facts['pending_fees']:,.2f} across {facts['pending_students']} students."
     )
     attendance_note = (
-        "No attendance marks were recorded for this period." if attendance is None else
+        "There was no attendance to count for this period." if attendance is None else
         f"Attendance was {attendance:g}%, with {facts['attendance_present']} present "
-        f"and {facts['attendance_absent']} absent marks."
+        f"and {facts['attendance_absent']} absent."
     )
     operations = (
         f"The month recorded {facts['complaints']} complaints and {facts['enquiries']} website enquiries. "
