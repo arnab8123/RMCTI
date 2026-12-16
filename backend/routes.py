@@ -21,6 +21,8 @@ from . import institute_reports
 from .models import *
 from .auth import roles,current_user
 from .official_documents import official_documents
+from .system_health import check_services
+from .storage import _r2_client, _r2_delete, _r2_upload, read_r2
 from .utils import *
 
 api=Blueprint("api",__name__,url_prefix="/api")
@@ -56,19 +58,6 @@ def _request_limit(rule, scope=None):
     return limiter.limit(rule, scope=scope)
 
 
-def _r2_client():
-    """S3-compatible Cloudflare R2 client. Configure credentials in deployment env."""
-    import boto3
-    account_id=os.getenv("R2_ACCOUNT_ID", "").strip()
-    access_key=os.getenv("R2_ACCESS_KEY_ID", "").strip()
-    secret_key=os.getenv("R2_SECRET_ACCESS_KEY", "").strip()
-    bucket=os.getenv("R2_BUCKET_NAME", "").strip()
-    if not all((account_id, access_key, secret_key, bucket)):
-        raise RuntimeError("Cloudflare R2 is not configured. Set R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET_NAME.")
-    client=boto3.client("s3", endpoint_url=f"https://{account_id}.r2.cloudflarestorage.com", aws_access_key_id=access_key, aws_secret_access_key=secret_key, region_name="auto")
-    return client,bucket
-
-
 def _stored_photo_bytes(asset):
     if asset.cloudinary_resource_type != "r2" or not asset.storage_key:
         return asset.data
@@ -80,21 +69,6 @@ def _stored_photo_bytes(asset):
         body.close()
 
 
-def _r2_upload(data, filename, folder="rmcti/files", resource_type="auto", content_type=None):
-    client,bucket=_r2_client()
-    stem=secure_filename(os.path.basename(filename or "file")) or "file"
-    key=f"{folder.strip('/').replace('..','')}/{uuid.uuid4().hex}-{stem}"
-    client.put_object(Bucket=bucket, Key=key, Body=data, ContentType=content_type or "application/octet-stream")
-    # Keep the bucket private: object keys are exposed only to authenticated
-    # download endpoints, never as directly accessible public URLs.
-    return None, key, "r2"
-
-def _r2_delete(key, resource_type=None):
-    if not key:return
-    client,bucket=_r2_client()
-    client.delete_object(Bucket=bucket, Key=key)
-
-
 def _bounded_limit(default=100, maximum=500):
     """Read an optional API limit while keeping every collection endpoint bounded."""
     try:
@@ -104,8 +78,8 @@ def _bounded_limit(default=100, maximum=500):
     return max(1, min(value, maximum))
 
 
-def _classwork_attachment_mime(filename):
-    """Allow common school document/media/source files, excluding active web files and executables."""
+def _attachment_mime(filename):
+    """Use known content types; serve other file formats as attachments."""
     ext=os.path.splitext(secure_filename(filename or ""))[1].lower()
     return {
         ".pdf":"application/pdf", ".txt":"text/plain", ".md":"text/markdown", ".csv":"text/csv",
@@ -116,7 +90,7 @@ def _classwork_attachment_mime(filename):
         ".py":"text/x-python", ".c":"text/x-c", ".h":"text/x-c", ".cpp":"text/x-c++", ".hpp":"text/x-c++",
         ".java":"text/x-java-source", ".zip":"application/zip", ".mp3":"audio/mpeg", ".wav":"audio/wav",
         ".mp4":"video/mp4", ".webm":"video/webm",
-    }.get(ext)
+    }.get(ext, "application/octet-stream")
 
 def user_profile(u, profile=None):
     x={"id":u.id,"username":u.username,"role":u.role}
@@ -978,20 +952,8 @@ def upload_attachment():
     title=str(request.form.get("title") or "").strip()
     if not f or not f.filename:return err("Please select a file")
     if not title:title=secure_filename(f.filename) or "Notice"
-    allowed={
-        "application/pdf","text/plain","text/csv","application/msword",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "application/vnd.ms-excel","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "application/vnd.ms-powerpoint","application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        "image/jpeg","image/png","image/webp"
-    }
-    mime=(f.mimetype or "application/octet-stream").lower()
-    if mime not in allowed:
-        ext=os.path.splitext(secure_filename(f.filename or ""))[1].lower()
-        ext_mimes={".pdf":"application/pdf",".txt":"text/plain",".csv":"text/csv",".doc":"application/msword",".docx":"application/vnd.openxmlformats-officedocument.wordprocessingml.document",".xls":"application/vnd.ms-excel",".xlsx":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",".ppt":"application/vnd.ms-powerpoint",".pptx":"application/vnd.openxmlformats-officedocument.presentationml.presentation",".jpg":"image/jpeg",".jpeg":"image/jpeg",".png":"image/png",".webp":"image/webp"}
-        mime=ext_mimes.get(ext,mime)
-    if mime not in allowed:return err("Unsupported file type. Use PDF, Office document, image, CSV or text file.")
-    data=f.read()
+    mime = _attachment_mime(f.filename)
+    data = f.read(10 * 1024 * 1024 + 1)
     if not data:return err("The selected file is empty")
     if len(data)>10*1024*1024:return err("File is too large. Maximum size is 10 MB")
     name=secure_filename(f.filename) or f"notice-{uuid.uuid4().hex}"
@@ -1049,7 +1011,7 @@ def download_attachment(id):
         return err("You do not have access to this file",403)
     if row.cloudinary_resource_type == "r2" and row.cloudinary_public_id:
         try:
-            client,bucket=_r2_client(); obj=client.get_object(Bucket=bucket,Key=row.cloudinary_public_id); payload=obj["Body"].read(15*1024*1024+1)
+            payload = read_r2(row.cloudinary_public_id, 15 * 1024 * 1024)
             if len(payload)>15*1024*1024:return err("Stored file exceeds the download limit",413)
             return send_file(io.BytesIO(payload),mimetype=row.mime_type or "application/octet-stream",as_attachment=True,download_name=row.original_filename,max_age=60)
         except Exception:
@@ -1081,6 +1043,15 @@ def create_subject():
     if not n:return err("Subject name is required")
     if Subject.query.filter(func.lower(Subject.name)==n.lower()).first():return err("Subject already exists",409)
     s=Subject(name=n);db.session.add(s);audit(current_user().id,"create","subject",None,n);db.session.commit();return ok({"id":s.id,"name":s.name},"Subject created",201)
+
+@api.get("/admin/system-health")
+@roles("admin")
+@_request_limit("8 per minute", scope="admin_system_health")
+def admin_system_health():
+    response, status = ok(check_services())
+    response.cache_control.no_store = True
+    return response, status
+
 
 @api.get("/public/stats")
 def public_stats():
@@ -3930,11 +3901,9 @@ def add_classwork():
         files=[f for f in request.files.getlist("attachments") if f and f.filename]
         max_size=15*1024*1024
         for f in files:
-            mime=_classwork_attachment_mime(f.filename)
-            if not mime:
-                return err(f"Unsupported attachment type: {f.filename}")
+            mime=_attachment_mime(f.filename)
             # Read once so the size check is exact and the same bytes are stored.
-            data=f.read()
+            data=f.read(max_size + 1)
             if not data:
                 return err(f"The selected file is empty: {f.filename}")
             if len(data)>max_size:
@@ -3953,7 +3922,7 @@ def add_classwork():
             name=secure_filename(f.filename) or f"classwork-{uuid.uuid4().hex}"
             mime=f._rmcti_mime
             resource_type_hint = "image" if mime.startswith("image/") else "raw"
-            cloud_url, public_id, resource_type = _r2_upload(f._rmcti_data, name, folder=os.getenv("R2_FILE_FOLDER", "rmcti/classwork"), resource_type=resource_type_hint, content_type=f.mimetype or "application/octet-stream")
+            cloud_url, public_id, resource_type = _r2_upload(f._rmcti_data, name, folder=os.getenv("R2_FILE_FOLDER", "rmcti/classwork"), resource_type=resource_type_hint, content_type=mime)
             a=ClassworkAttachment(classwork_id=w.id,original_filename=name,
                                   mime_type=mime,file_size=len(f._rmcti_data),
                                   cloudinary_url=cloud_url,cloudinary_public_id=public_id,cloudinary_resource_type="r2",storage_key=public_id,data=None)
@@ -3998,10 +3967,8 @@ def add_classwork_attachment(id):
     try:
         prepared=[]
         for f in files:
-            mime=_classwork_attachment_mime(f.filename)
-            if not mime:
-                raise ValueError(f"Unsupported attachment type: {f.filename}")
-            data=f.read()
+            mime=_attachment_mime(f.filename)
+            data=f.read(max_size + 1)
             if not data:
                 raise ValueError(f"The selected file is empty: {f.filename}")
             if len(data)>max_size:
@@ -4011,7 +3978,7 @@ def add_classwork_attachment(id):
         for f,data,mime in prepared:
             name=secure_filename(f.filename) or f"classwork-{uuid.uuid4().hex}"
             resource_type_hint = "image" if mime.startswith("image/") else "raw"
-            cloud_url, public_id, resource_type = _r2_upload(data, name, folder=os.getenv("R2_FILE_FOLDER", "rmcti/classwork"), resource_type=resource_type_hint, content_type=f.mimetype or "application/octet-stream")
+            cloud_url, public_id, resource_type = _r2_upload(data, name, folder=os.getenv("R2_FILE_FOLDER", "rmcti/classwork"), resource_type=resource_type_hint, content_type=mime)
             a=ClassworkAttachment(
                 classwork_id=w.id,
                 original_filename=name,
@@ -4071,7 +4038,7 @@ def download_classwork_attachment(id):
     if not allowed:return err("You do not have access to this file",403)
     if a.cloudinary_resource_type == "r2" and a.cloudinary_public_id:
         try:
-            client,bucket=_r2_client(); obj=client.get_object(Bucket=bucket,Key=a.cloudinary_public_id); payload=obj["Body"].read(15*1024*1024+1)
+            payload = read_r2(a.cloudinary_public_id, 15 * 1024 * 1024)
             if len(payload)>15*1024*1024:return err("Stored file exceeds the download limit",413)
             return send_file(io.BytesIO(payload),mimetype=a.mime_type or "application/octet-stream",as_attachment=True,download_name=a.original_filename,max_age=60)
         except Exception:
@@ -4192,8 +4159,9 @@ def create_student_saved_work():
             data=f.read(15*1024*1024+1)
             if len(data)>15*1024*1024:return err("File must be 15 MB or smaller",413)
             name=secure_filename(f.filename) or "student-work-file"
-            url,key,provider=_r2_upload(data,name,folder="rmcti/student-work",content_type=f.mimetype or "application/octet-stream")
-            row.original_filename=name;row.mime_type=f.mimetype or "application/octet-stream";row.file_size=len(data);row.storage_key=key
+            mime = _attachment_mime(name)
+            url,key,provider=_r2_upload(data,name,folder="rmcti/student-work",content_type=mime)
+            row.original_filename=name;row.mime_type=mime;row.file_size=len(data);row.storage_key=key
         db.session.add(row);db.session.commit()
         return ok({"id":row.id,"title":row.title,"content":row.content,"filename":row.original_filename,"file_size":row.file_size,"updated_at":iso_ist(row.updated_at)},"Work saved",201)
     except Exception as exc:

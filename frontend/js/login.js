@@ -4,18 +4,61 @@ document.addEventListener('DOMContentLoaded', () => {
   const toggle = document.querySelector('[data-toggle-password]');
   const password = document.querySelector('#login-password');
 
-  // Password visibility toggle: keep this inside DOMContentLoaded so it works
-  // consistently even when the login script is cached or loaded asynchronously.
-  toggle?.addEventListener('click', () => {
-    if (!password) return;
-    const showing = password.type === 'text';
-    password.type = showing ? 'password' : 'text';
-    toggle.innerHTML = showing
-      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"></path><circle cx="12" cy="12" r="2.5"></circle></svg>'
-      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18"></path><path d="M10.6 6.2A10.7 10.7 0 0 1 12 6c6.5 0 10 6 10 6a18.5 18.5 0 0 1-3.4 3.9"></path><path d="M6.6 6.7C3.6 8.5 2 12 2 12s3.5 6 10 6c1.5 0 2.8-.3 4-.8"></path><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"></path></svg>';
-    toggle.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
-    toggle.title = showing ? 'Show password' : 'Hide password';
-  });
+  if (toggle && password) {
+    const eyeGroups = [...toggle.querySelectorAll('[data-eye-open], [data-eye-closed]')];
+    const pupil = toggle.querySelector('.password-eye-pupil');
+    toggle.addEventListener('pointerdown', event => {
+      if (event.pointerType === 'mouse' && document.activeElement === password) event.preventDefault();
+    });
+    toggle.addEventListener('click', () => {
+      const reveal = password.type === 'password';
+      const {selectionStart, selectionEnd, selectionDirection} = password;
+      password.type = reveal ? 'text' : 'password';
+      if (selectionStart !== null && selectionEnd !== null) {
+        password.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+      }
+      toggle.toggleAttribute('data-visible', reveal);
+      const label = reveal ? 'Hide password' : 'Show password';
+      toggle.setAttribute('aria-label', label);
+      toggle.title = label;
+      if (!reveal) resetEye();
+    });
+
+    const trackPointer = matchMedia('(any-hover: hover) and (any-pointer: fine) and (prefers-reduced-motion: no-preference)');
+    let frame = 0;
+    let pointer;
+    function resetEye() {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      eyeGroups.forEach(group => group.setAttribute('transform', 'translate(0 0)'));
+      pupil?.setAttribute('transform', 'translate(0 0)');
+    }
+    document.addEventListener('pointermove', event => {
+      if (!trackPointer.matches || event.pointerType !== 'mouse') return;
+      pointer = event;
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        const box = toggle.getBoundingClientRect();
+        const x = pointer.clientX - box.left - box.width / 2;
+        const y = pointer.clientY - box.top - box.height / 2;
+        const distance = Math.max(16, Math.hypot(x, y));
+        const directionX = x / distance;
+        const directionY = y / distance;
+        const eyeX = 1.5 * directionX;
+        const eyeY = 1.1 * directionY;
+        eyeGroups.forEach(group => group.setAttribute('transform', `translate(${eyeX} ${eyeY})`));
+        if (toggle.hasAttribute('data-visible')) {
+          pupil?.setAttribute('transform', `translate(${1.5 * directionX} ${1.1 * directionY})`);
+        } else {
+          pupil?.setAttribute('transform', 'translate(0 0)');
+        }
+      });
+    }, {passive: true});
+    document.documentElement.addEventListener('pointerleave', resetEye);
+    window.addEventListener('blur', resetEye);
+    trackPointer.addEventListener('change', resetEye);
+  }
 
   // Authentication tokens stay in an HttpOnly server cookie, never browser storage.
   if (localStorage.getItem('rmcti_user')) {

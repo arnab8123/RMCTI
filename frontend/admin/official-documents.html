@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" href="/favicon-192.png?v=20261029">
   <link rel="stylesheet" href="../css/variables.css?v=20261104">
   <link rel="stylesheet" href="../css/global.css?v=20261213-portal">
-<link rel="stylesheet" href="../css/interactions.css?v=date-glide-1"><script defer src="../js/interactions.js?v=date-glide-1"></script></head>
+<link rel="stylesheet" href="../css/interactions.css?v=fit-menu-1"><script defer src="../js/interactions.js?v=magnetic-search-1"></script></head>
 <body data-role="admin">
   <div class="app">
     <aside class="side">
@@ -37,7 +37,7 @@
         <a href="analytics.html">◈ Analytics</a>
         <a href="complaints.html">⚠ Complaints</a>
         <a href="enquiries.html">✉ Enquire</a>
-        <button type="button" data-theme>◐ Theme</button>
+        <a href="system-health.html">♥ System Health</a><button type="button" data-theme>◐ Theme</button>
         <button type="button" data-logout>↪ Logout</button>
       </nav>
     </aside>
@@ -78,6 +78,22 @@
             </div>
           </form>
         </div>
+        <section class="card pad" style="margin-top: 16px" aria-labelledby="official-document-list-title">
+          <div class="right" style="justify-content: space-between; flex-wrap: wrap">
+            <h2 id="official-document-list-title">Uploaded Documents</h2>
+            <div class="right">
+              <label><input type="checkbox" id="official-document-select-all" disabled> Select all</label>
+              <button class="btn danger" type="button" id="official-document-delete-selected" data-hold-confirm disabled>Delete selected</button>
+            </div>
+          </div>
+          <p id="official-document-list-status" role="status" aria-live="polite"></p>
+          <div class="table">
+            <table>
+              <thead><tr><th scope="col">Select</th><th scope="col">Registration number</th><th scope="col">Type</th><th scope="col">File</th><th scope="col">Uploaded</th><th scope="col">Action</th></tr></thead>
+              <tbody id="official-document-list"><tr><td colspan="6" class="loading">Loading documents…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
       </section>
     </main>
   </div>
@@ -86,6 +102,6 @@
   <script src="../js/utils.js?v=interactions-1"></script>
   <script src="../js/auth.js?v=20261213-portal"></script>
   <script src="../js/app.js?v=interactions-1"></script>
-  <script src="../js/official-documents.js?v=interactions-1"></script>
+  <script src="../js/official-documents.js?v=r2-documents-1"></script>
 </body>
 </html>

@@ -180,4 +180,15 @@ class OfficialDocument(db.Model):
     registration_number = db.Column(VARCHAR(80, charset="ascii", collation="ascii_bin"), primary_key=True)
     document_type = db.Column(db.Enum("result", "registration_certificate", "admit_card"), primary_key=True)
     mime_type = db.Column(db.String(50), nullable=False)
-    payload = db.Column(MEDIUMBLOB, nullable=False)
+    payload = db.Column(MEDIUMBLOB, nullable=True)
+    storage_key = db.Column(db.String(1000), nullable=True)
+    original_filename = db.Column(db.String(255), nullable=True)
+    file_size = db.Column(db.Integer, nullable=True)
+    uploaded_at = db.Column(db.DateTime, nullable=True)
+
+
+class R2PendingDeletion(db.Model):
+    __tablename__ = "r2_pending_deletions"
+
+    digest = db.Column(db.String(64), primary_key=True)
+    storage_key = db.Column(db.String(1000), nullable=False)

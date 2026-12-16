@@ -7,7 +7,7 @@
   const destructive = '[data-hold-confirm], [data-del], [data-delete], [data-delete-course], [data-delete-class], [data-calendar-delete-allocation], [data-edit-slot-delete], [data-enquiry-delete], [data-complaint-delete], [data-delete-file], [data-remove-student-class], [data-res-delete], [data-remove-day-slot], [data-class-deactivate]';
   const holdInstructions = 'Hold to confirm. Let go early and it drains back. Safer deletes.';
   const searchFields = 'input[type="search"], input[data-search], input[data-student-search], input[placeholder^="search" i]';
-  const dateFields = 'input:is([type="date"], [type="time"], [type="datetime-local"], [type="month"], [type="week"]), select:is([data-report-month], [data-existing-class], [data-edit-add-day])';
+  const dateFields = 'input:is([type="date"], [type="time"], [type="datetime-local"], [type="month"], [type="week"]), select:is([data-report-month], [data-report-year], [data-existing-class], [data-edit-add-day])';
   const dateSteps = '[data-att-prev], [data-att-next], [data-week-prev], [data-week-next], [data-week-today], [data-week-back], [data-week-forward], [data-week-current]';
   const animatedPanels = new WeakMap();
   const skeletons = new WeakMap();
@@ -68,8 +68,8 @@
 
   function moveButton(event) {
     if (!finePointer.matches || reduceMotion.matches || event.pointerType === 'touch') return;
-    const button = event.target.closest(buttons);
-    if (!button || button.matches(':disabled, .motion-search-trigger')) return releaseMagneticButton();
+    const button = event.target.closest('.motion-search-control') || event.target.closest(buttons);
+    if (!button || button.matches(':disabled')) return releaseMagneticButton();
     if (hold) return;
 
     motionButton = button;
@@ -284,7 +284,7 @@
     toggle.type = 'button';
     toggle.className = 'motion-search-trigger';
     toggle.setAttribute('aria-label', input.getAttribute('aria-label') || input.placeholder || 'Search');
-    toggle.innerHTML = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>';
+    toggle.innerHTML = '<svg class="motion-button-label" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>';
     oldIcon?.remove();
     control.append(toggle, input);
     if (shortcut) control.append(shortcut);

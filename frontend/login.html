@@ -55,11 +55,27 @@
     .login-input::placeholder{color:#b6aa9a}
     .login-input:hover{border-color:#cbb99e;background:#fff}
     .login-input:focus{border-color:#b8792e;background:#fff;box-shadow:0 0 0 4px rgba(184,121,46,.12),0 8px 20px rgba(87,57,21,.07);transform:translateY(-1px)}
-    .password-field{position:relative}.password-field .login-input{padding-right:54px}
-    .password-toggle{position:absolute;right:8px;top:50%;display:grid;width:38px;height:38px;place-items:center;padding:7px;border:0;border-radius:11px;background:transparent;color:#8d7d69;cursor:pointer;transform:translateY(-50%);transition:color .2s,background .2s,transform .2s}
-    .password-toggle:hover{color:var(--login-copper);background:#f7eedf;transform:translateY(-50%) scale(1.06)}
+    .password-field{position:relative}.password-field .login-input{padding-inline-end:58px}
+    .password-field .login-input::-ms-reveal{display:none}
+    .password-toggle{position:absolute;inset-inline-end:6px;inset-block-start:50%;z-index:1;display:grid;width:42px;height:42px;place-items:center;margin:0;padding:0;border:1px solid transparent;border-radius:10px;background:transparent;color:var(--muted);cursor:pointer;translate:none;transform:translateY(-50%);transition:color .2s,background-color .2s,border-color .2s}
+    .password-toggle:is(:hover,:focus-visible,[data-visible]){color:var(--primary)}
+    /* Keep the eye icon anchored inside the field despite the shared button hover motion. */
+    body[data-login] .password-field button.password-toggle:is(:hover,:active,:focus-visible,[data-visible]){inset-inline-end:6px;inset-block-start:50%;margin:0;transform:translateY(-50%);background:transparent;border-color:transparent;box-shadow:none;filter:none}
     .password-toggle:focus-visible,.login-input:focus-visible,.signin-button:focus-visible,.return-link:focus-visible{outline:3px solid rgba(184,121,46,.38);outline-offset:3px}
-    .password-toggle svg{width:20px;height:20px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
+    .password-toggle svg{width:22px;height:22px;stroke:currentColor;stroke-width:1.75;fill:none;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+    .password-eye-pupil{fill:currentColor;stroke:none;opacity:0;transition:opacity .16s ease}
+    .password-toggle[data-visible] .password-eye-pupil{opacity:1}
+    .password-eye-open,.password-eye-closed{transition:opacity .16s ease}
+    .password-eye-open{opacity:0}
+    .password-toggle[data-visible] .password-eye-open{opacity:1}
+    .password-eye-closed{opacity:1}
+    .password-toggle[data-visible] .password-eye-closed{opacity:0}
+    .password-eye-lashes{transition:opacity .16s ease}
+    .password-eye-lashes-closed{opacity:1}
+    .password-toggle[data-visible] .password-eye-lashes-closed{opacity:0}
+    .password-eye-lashes-open{opacity:0}
+    .password-toggle[data-visible] .password-eye-lashes-open{opacity:1}
+    @media(prefers-reduced-motion:reduce){.password-eye-open,.password-eye-closed,.password-eye-lashes{transition:none}}
     .remember-row{display:flex;align-items:flex-start;gap:10px;margin:0 0 23px;color:#746756;font-size:.78rem;line-height:1.5;cursor:pointer}
     .remember-row input{width:17px;height:17px;flex:0 0 17px;margin:1px 0 0;accent-color:var(--login-copper)}
     .signin-button{position:relative;display:flex;width:100%;min-height:54px;align-items:center;justify-content:center;gap:10px;overflow:hidden;margin:0;padding:0 20px;border:0;border-radius:14px;background:linear-gradient(105deg,#87460b,#b86d1f 56%,#d99a3f);color:#fff;font-size:.9rem;font-weight:800;letter-spacing:.015em;box-shadow:0 12px 25px rgba(133,72,13,.23);cursor:pointer;transition:transform .25s,box-shadow .25s,filter .25s}
@@ -121,8 +137,6 @@
     .login-input{border-color:var(--border);background:#fff;color:var(--text);box-shadow:none}
     .login-input:hover{border-color:var(--primary);background:#fff}
     .login-input:focus{border-color:var(--primary);background:#fff;box-shadow:0 0 0 3px color-mix(in srgb,var(--primary) 16%,transparent);transform:none}
-    .password-toggle{color:var(--muted)}
-    .password-toggle:hover{background:var(--muted-surface)}
     .password-toggle:focus-visible,.login-input:focus-visible,.signin-button:focus-visible,.return-link:focus-visible,.login-theme-toggle:focus-visible{outline:3px solid color-mix(in srgb,var(--primary) 36%,transparent);outline-offset:3px}
     .signin-button{background:var(--primary);box-shadow:none}
     .signin-button:hover{box-shadow:none;filter:brightness(1.06)}
@@ -144,13 +158,13 @@
     html[data-theme=dark] .login-input{border-color:var(--border);background:var(--muted-surface);color:var(--text)}
     html[data-theme=dark] .login-input::placeholder{color:var(--muted)}
     html[data-theme=dark] .login-input:hover,html[data-theme=dark] .login-input:focus{background:var(--muted-surface)}
-    html[data-theme=dark] .password-toggle:hover,html[data-theme=dark] .login-theme-toggle:hover{background:var(--surface);color:var(--text)}
+    html[data-theme=dark] .password-toggle:is(:hover,:focus-visible,[data-visible]),html[data-theme=dark] .login-theme-toggle:hover{background:var(--surface);color:var(--text)}
     html[data-theme=dark] body[data-login] .login-input:focus{border-color:var(--border);box-shadow:0 0 0 3px rgba(148,163,184,.18)}
     html[data-theme=dark] body[data-login] :is(.password-toggle,.login-input,.signin-button,.return-link,.login-theme-toggle):focus-visible{outline-color:rgba(148,163,184,.55)}
     html[data-theme=dark] body[data-login] .form-mark,html[data-theme=dark] body[data-login] .login-form-wrap:hover .form-mark,html[data-theme=dark] body[data-login] .signin-button,html[data-theme=dark] body[data-login] .signin-button:hover{box-shadow:none}
     @media(max-width:680px){.login-theme-toggle{top:18px;right:72px;width:34px;height:34px}}
   </style>
-<link rel="stylesheet" href="css/interactions.css?v=date-glide-1"><script defer src="js/interactions.js?v=date-glide-1"></script></head>
+<link rel="stylesheet" href="css/interactions.css?v=magnetic-search-1"><script defer src="js/interactions.js?v=magnetic-search-1"></script></head>
 <body data-login>
   <main class="login-stage">
     <div class="login-layout">
@@ -182,7 +196,7 @@
             <label class="login-label" for="login-password">Password</label>
             <div class="login-input-wrap password-field">
               <input class="login-input" id="login-password" type="password" name="password" autocomplete="current-password" placeholder="Enter your password" required>
-              <button type="button" class="password-toggle" data-toggle-password aria-label="Show password" title="Show password"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"></path><circle cx="12" cy="12" r="2.5"></circle></svg></button>
+              <button type="button" class="password-toggle" data-toggle-password aria-controls="login-password" aria-label="Show password" title="Show password"><svg viewBox="0 0 24 24" aria-hidden="true"><g data-eye-closed><path class="password-eye-closed" d="M3 14c2.3-2.3 5.3-3.5 9-3.5s6.7 1.2 9 3.5"/><path class="password-eye-lashes password-eye-lashes-closed" d="m7.7 12.4-.8 1.4m5.1-2.9v1.7m4.3-.2.8 1.4"/></g><g data-eye-open><path class="password-eye-open" d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle class="password-eye-pupil" cx="12" cy="12" r="2.45"/><path class="password-eye-lashes password-eye-lashes-open" d="m7.8 6.8-.8-1.5m5 1.2V4.8m4.2 2 .9-1.5"/></g></svg></button>
             </div>
             <label class="remember-row"><input type="checkbox" name="remember" value="1"><span>Keep me signed in on this device <span aria-hidden="true">(30 days)</span></span></label>
             <button class="signin-button" type="submit"><span>Sign in to portal</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m13 6 6 6-6 6"></path></svg></button>
@@ -196,6 +210,6 @@
   <script src="js/theme.js?v=shared-1"></script>
   <script src="js/api.js?v=button-progress-1"></script>
   <script src="js/utils.js?v=interactions-1"></script>
-  <script src="js/login.js?v=20261212-login-error"></script>
+  <script src="js/login.js?v=password-eye-1"></script>
 </body>
 </html>

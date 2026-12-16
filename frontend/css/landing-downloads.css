@@ -29,7 +29,9 @@ header.fixed .landing-official [data-official-toggle]::after {
     top: 100%;
     left: 50%;
     transform: translateX(-50%);
-    width: 14rem;
+    inline-size: max-content;
+    min-inline-size: min(14rem, calc(100vw - 2rem));
+    max-inline-size: calc(100vw - 2rem);
     padding: 0.35rem;
     border: 1px solid rgba(158, 100, 41, 0.25);
     border-radius: 0.9rem;
@@ -48,6 +50,7 @@ header.fixed .landing-official [data-official-toggle]::after {
     text-align: start;
     font-size: 0.92rem;
     font-weight: 600;
+    overflow-wrap: anywhere;
 }
 
 .landing-official-panel :is(button, a):is(:hover, :focus-visible),
@@ -72,9 +75,9 @@ header.fixed .landing-official [data-official-toggle]::after {
 .landing-official-mobile .landing-official-panel {
     top: auto;
     bottom: calc(100% + 0.35rem);
-    width: min(14rem, calc(100vw - 2rem));
     max-height: 46dvh;
     overflow: auto;
+    scrollbar-width: none;
 }
 
 .landing-download-dialog {

@@ -1,5 +1,5 @@
 /* Shared RMCTI controls. Native controls remain the form and keyboard entry points. */
-:where(button, a.btn, a.btn-primary, a.btn-accent, a.hero-secondary, a[data-magnetic-button], input[type="submit"]) {
+:where(button, a.btn, a.btn-primary, a.btn-accent, a.hero-secondary, a[data-magnetic-button], input[type="submit"], .motion-search-control) {
     translate: var(--magnetic-x, none) var(--magnetic-y, );
 }
 
@@ -151,6 +151,20 @@ input[type="checkbox"]:focus-visible {
     max-inline-size: 100%;
 }
 
+/* The signed-in admin header search stays compact in the header and grows on click. */
+.top > .global-search-wrap.motion-search {
+    --motion-search-button-width: 6rem;
+    --motion-search-width: 18rem;
+    flex: 0 0 auto;
+    inline-size: 6rem;
+    margin-inline: auto;
+    transition: inline-size var(--motion-search-duration) var(--motion-search-ease);
+}
+
+.top > .global-search-wrap.motion-search[data-search-open="true"] {
+    inline-size: min(18rem, calc(100vw - 2rem));
+}
+
 .motion-search-control {
     position: relative;
     display: flex;
@@ -206,6 +220,7 @@ input[type="checkbox"]:focus-visible {
 }
 
 .motion-search-trigger {
+    translate: none;
     display: grid;
     flex: 0 0 auto;
     place-items: center;
@@ -234,6 +249,19 @@ input[type="checkbox"]:focus-visible {
 .motion-search[data-search-open="true"] .global-search-kbd {
     opacity: 1;
     transition-delay: 100ms;
+}
+
+.global-search-results {
+    inset-inline-end: auto;
+    inline-size: max-content;
+    min-inline-size: 100%;
+    max-inline-size: min(36rem, calc(100vw - 2rem));
+    scrollbar-width: none;
+}
+
+.global-search-results :is(.search-result-copy b, .search-result-copy small, .search-result-meta) {
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 #mobileMenu[hidden] {
@@ -311,7 +339,7 @@ input[type="checkbox"]:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    :where(button, a.btn, a.btn-primary, a.btn-accent, a.hero-secondary, a[data-magnetic-button], input[type="submit"]),
+    :where(button, a.btn, a.btn-primary, a.btn-accent, a.hero-secondary, a[data-magnetic-button], input[type="submit"], .motion-search-control),
     .motion-button-label {
         translate: none;
     }
@@ -340,4 +368,144 @@ input[type="checkbox"]:focus-visible {
     input[type="checkbox"]:not(.motion-plain-checkbox)::before {
         content: none;
     }
+}
+
+.directory-toolbar {
+    --directory-control-height: 2.625rem;
+    display: flex;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    align-items: center;
+    gap: .55rem;
+    margin-block: .75rem 1rem;
+}
+
+.directory-toolbar > :is(.select, .btn) {
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    inline-size: max-content;
+    height: var(--directory-control-height);
+    min-height: var(--directory-control-height);
+    margin: 0;
+    white-space: nowrap;
+}
+
+.directory-toolbar > .btn {
+    display: inline-flex;
+    align-items: center;
+}
+
+.directory-toolbar > .motion-search {
+    flex: 0 1 auto;
+    min-inline-size: var(--motion-search-button-width);
+    transition: inline-size var(--motion-search-duration) var(--motion-search-ease);
+}
+
+.directory-toolbar > .motion-search[data-search-open="false"] {
+    inline-size: var(--motion-search-button-width);
+}
+
+.directory-toolbar .motion-search-control {
+    block-size: var(--directory-control-height);
+    min-block-size: var(--directory-control-height);
+}
+
+@media (max-width: 520px) {
+    .directory-toolbar {
+        gap: .35rem;
+    }
+
+    .directory-toolbar > :is(.select, .btn) {
+        padding-inline: .45rem;
+        font-size: .82rem;
+    }
+
+    .directory-register-kind {
+        display: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .directory-toolbar > .motion-search {
+        transition: none;
+    }
+}
+
+body:is([data-role="admin"], [data-role="teacher"], [data-role="student"]) select:not([multiple], [size]:not([size="1"])) {
+    appearance: none;
+    cursor: pointer;
+}
+
+body:is([data-role="admin"], [data-role="teacher"], [data-role="student"]) details > summary {
+    list-style: none;
+}
+
+body:is([data-role="admin"], [data-role="teacher"], [data-role="student"]) details > summary::-webkit-details-marker {
+    display: none;
+}
+
+/* Preserve native keyboard and form behavior while animating the anchored picker. */
+@supports (appearance: base-select) and selector(::picker(select)) {
+    body:is([data-role="admin"], [data-role="teacher"], [data-role="student"]) select:not([multiple], [size]:not([size="1"])),
+    body:is([data-role="admin"], [data-role="teacher"], [data-role="student"]) select:not([multiple], [size]:not([size="1"]))::picker(select) {
+        appearance: base-select;
+    }
+
+    body:is([data-role="admin"], [data-role="teacher"], [data-role="student"]) select:not([multiple], [size]:not([size="1"]))::picker-icon {
+        display: none;
+    }
+
+    body:is([data-role="admin"], [data-role="teacher"], [data-role="student"]) select:not([multiple], [size]:not([size="1"]))::picker(select) {
+        box-sizing: border-box;
+        position-area: block-end;
+        justify-self: anchor-center;
+        position-try-fallbacks: flip-block;
+        max-block-size: min(55dvh, 24rem);
+        inline-size: max-content;
+        min-inline-size: min(anchor-size(inline, 0px), calc(100vw - 1rem));
+        max-inline-size: calc(100vw - 1rem);
+        margin-block: .25rem;
+        padding: .25rem;
+        overflow: auto;
+        scrollbar-width: none;
+        border: 1px solid var(--border, #c7cdd5);
+        border-radius: 10px;
+        background: var(--surface, #fff);
+        color: var(--text, #172033);
+        box-shadow: 0 12px 28px #0002;
+    }
+
+    body:is([data-role="admin"], [data-role="teacher"], [data-role="student"]) select:not([multiple], [size]:not([size="1"])) option {
+        padding: .45rem .6rem;
+        border-radius: 6px;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    body:is([data-role="admin"], [data-role="teacher"], [data-role="student"]) select:not([multiple], [size]:not([size="1"])) option:is(:hover, :focus-visible, :checked) {
+        background: var(--muted-surface, #f0f3f7);
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+        body:is([data-role="admin"], [data-role="teacher"], [data-role="student"]) select:open::picker(select) {
+            transform-origin: center top;
+            animation: rmcti-picker-open 230ms cubic-bezier(.18, .76, .21, 1) both;
+        }
+    }
+}
+
+@keyframes rmcti-picker-open {
+    from {
+        opacity: .15;
+        transform: scale(.82, .65);
+    }
+
+    to {
+        opacity: 1;
+        transform: scale(1);
+    }
+}
+
+.report-period-controls select:is([data-report-month], [data-report-year]) {
+    border-radius: 10px;
 }

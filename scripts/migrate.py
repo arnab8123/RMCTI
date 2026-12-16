@@ -260,7 +260,7 @@ def ensure_cloudinary_file_storage():
     inspector=inspect(db.engine)
     if "photo_assets" in inspector.get_table_names():
         existing={c["name"] for c in inspector.get_columns("photo_assets")}
-        for name,definition in (("cloudinary_url","VARCHAR(1000) NULL"),("cloudinary_public_id","VARCHAR(500) NULL"),("cloudinary_resource_type","VARCHAR(20) NULL")):
+        for name,definition in (("cloudinary_url","VARCHAR(1000) NULL"),("cloudinary_public_id","VARCHAR(500) NULL"),("cloudinary_resource_type","VARCHAR(20) NULL"),("storage_key","VARCHAR(1000) NULL")):
             if name not in existing:
                 db.session.execute(text(f"ALTER TABLE photo_assets ADD COLUMN {name} {definition}"))
         try:
@@ -276,6 +276,7 @@ def ensure_cloudinary_file_storage():
             ("cloudinary_url","VARCHAR(1000) NULL"),
             ("cloudinary_public_id","VARCHAR(500) NULL"),
             ("cloudinary_resource_type","VARCHAR(20) NULL"),
+            ("storage_key","VARCHAR(1000) NULL"),
         ]
         for name,definition in additions:
             if name not in existing:
@@ -371,6 +372,21 @@ def ensure_student_course_completion():
         db.session.execute(text("ALTER TABLE student_classes ADD COLUMN completed_fee_periods JSON NULL"))
 
 
+def ensure_official_document_storage():
+    columns = {column["name"]: column for column in inspect(db.engine).get_columns("official_documents")}
+    additions = {
+        "storage_key": "VARCHAR(1000) NULL",
+        "original_filename": "VARCHAR(255) NULL",
+        "file_size": "INT NULL",
+        "uploaded_at": "DATETIME NULL",
+    }
+    for name, definition in additions.items():
+        if name not in columns:
+            db.session.execute(text(f"ALTER TABLE official_documents ADD COLUMN {name} {definition}"))
+    if not columns["payload"]["nullable"]:
+        db.session.execute(text("ALTER TABLE official_documents MODIFY COLUMN payload MEDIUMBLOB NULL"))
+
+
 with app.app_context():
     db.create_all()
     ensure_student_course_completion()
@@ -386,6 +402,7 @@ with app.app_context():
     ensure_attachment_targets()
     ensure_fee_discount()
     ensure_cloudinary_file_storage()
+    ensure_official_document_storage()
     ensure_private_r2_photo_urls()
     ensure_performance_indexes()
     db.session.commit()
