@@ -6,7 +6,7 @@ const Auth = {
       return this.bindRole(role, await Api.get('/auth/me'));
     } catch (error) {
       if (error.status === 401 || error.status === 403) {
-        location.href = '../login.html';
+        location.href = '../login';
         return null;
       }
       throw error;
@@ -15,7 +15,7 @@ const Auth = {
 
   bindRole(role, user) {
     if (!user || user.role !== role) {
-      location.href = '../login.html';
+      location.href = '../login';
       return null;
     }
     sessionStorage.setItem('user', JSON.stringify(user));
@@ -34,7 +34,7 @@ const Auth = {
           await Api.post('/auth/logout', {});
           sessionStorage.clear();
           localStorage.removeItem('rmcti_user');
-          location.href = '../login.html';
+          location.href = '../login';
         } catch (error) {
           if (error.status !== 401) U.toast('Could not sign out. Please try again.', 'error');
         } finally {

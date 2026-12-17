@@ -1,7 +1,7 @@
 /* Tiny, dependency-free, XSS-safe markdown renderer for the AI assistant.
  * All input is HTML-escaped FIRST; only the tags generated below can appear in the output.
  * Supports: headings, **bold**, *italic*, `code`, fenced code, lists, blockquotes, hr,
- * tables (with status badges) and links to admin pages (*.html) or https:// URLs.
+ * tables (with status badges) and links to admin pages or https:// URLs.
  */
 (function (root) {
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -15,7 +15,7 @@
   function safeLink(url) {
     const raw = url.replace(/&amp;/g, '&').trim();
     if (/^https?:\/\/[^\s]+$/i.test(raw)) return { external: true };
-    if (/^[a-z0-9-]+\.html(\?[\w=&%.-]*)?$/i.test(raw)) return { external: false };
+    if (/^[a-z0-9-]+(?:\.html)?(?:\?[\w=&%.-]*)?(?:#[\w-]+)?$/i.test(raw)) return { external: false };
     return null;
   }
 
@@ -25,6 +25,7 @@
     t = t.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, label, url) => {
       const k = safeLink(url);
       if (!k) return m;
+      if (!k.external) url = url.replace(/^([a-z0-9-]+)\.html(?=[?#]|$)/i, '$1');
       return `<a href="${url}"${k.external ? ' target="_blank" rel="noopener noreferrer"' : ''}>${label}</a>`;
     });
     t = t.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');

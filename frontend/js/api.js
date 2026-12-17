@@ -21,7 +21,7 @@ const Api = {
     const signingIn = path === '/auth/login' && method === 'POST';
     if (r.status === 401 && !signingIn) {
       sessionStorage.clear(); localStorage.removeItem("rmcti_user");
-      location.href = "../login.html";
+      location.href = "../login";
       throw Object.assign(new Error("Session expired"), {status:r.status});
     }
     if (r.status === 429 && signingIn) throw Error('Too many sign-in attempts. Please wait a minute and try again.');
@@ -67,7 +67,7 @@ const Api = {
       if (response.status === 401) {
         sessionStorage.clear();
         localStorage.removeItem('rmcti_user');
-        location.href = '../login.html';
+        location.href = '../login';
         throw new Error('Session expired');
       }
       const data = response.response;

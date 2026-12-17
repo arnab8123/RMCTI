@@ -107,7 +107,7 @@
       } else if (c.type === 'receipt') {
         el.className = 'ai-card ai-receipt';
         el.innerHTML = `<div class="ai-card-head"><b>Receipt ${esc(c.receipt_number)}</b><span>${esc(c.month)} · ${U.money(c.amount)}</span></div>
-          <a class="ai-btn ghost" href="receipt-print.html?id=${encodeURIComponent(c.receipt_id)}">Open / print receipt →</a>`;
+          <a class="ai-btn ghost" href="receipt-print?id=${encodeURIComponent(c.receipt_id)}">Open / print receipt →</a>`;
       } else return null;
       return el;
     }

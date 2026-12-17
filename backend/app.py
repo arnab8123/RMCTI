@@ -1,5 +1,6 @@
 import os
-from flask import Flask, jsonify, request, send_file
+from pathlib import Path
+from flask import Flask, jsonify, redirect, request, send_file
 from flask_cors import CORS
 from flask_jwt_extended import JWTManager, get_jwt
 from sqlalchemy.exc import SQLAlchemyError
@@ -56,6 +57,10 @@ def create_app():
         return jsonify(success=False, message="Session expired. Please log in again."), 401
 
     frontend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "frontend"))
+    pages = {
+        file.relative_to(frontend_dir).with_suffix("").as_posix(): file
+        for file in Path(frontend_dir).rglob("*.html")
+    }
 
     @app.get("/health")
     def health():
@@ -67,6 +72,14 @@ def create_app():
 
     @app.get("/<path:path>")
     def frontend_files(path):
+        # Resolve only actual pages. Leave API requests and asset names untouched.
+        page = path.rstrip("/").removesuffix(".html")
+        if page in pages:
+            canonical = "" if page == "index" else page
+            if path != canonical:
+                query = "?" + request.query_string.decode("latin-1") if request.query_string else ""
+                return redirect("/" + canonical + query, code=308)
+            return send_file(pages[page])
         target = os.path.abspath(os.path.join(frontend_dir, path))
         if target.startswith(frontend_dir + os.sep) and os.path.isfile(target):
             response = send_file(target)

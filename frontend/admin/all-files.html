@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
+    <script src="/js/page-url.js?v=1"></script>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>RMCTI · All Files</title><link rel="icon" href="/favicon.ico">
   <link rel="stylesheet" href="../css/variables.css"><link rel="stylesheet" href="../css/global.css?v=20261213-portal">
@@ -10,7 +11,7 @@
   </style>
 <link rel="stylesheet" href="../css/interactions.css?v=motion-20261217"><script defer src="../js/interactions.js?v=motion-20261217"></script></head>
 <body data-role="admin">
-  <div class="app"><aside class="side"><div class="brand"><img class="brandlogo" src="../asset/rmcti-logo-128.webp" alt="RMCTI logo"><span>RMCTI</span></div><nav class="nav"><a href="dashboard.html">⌂ Dashboard</a><a href="attachments.html">📎 Attach File</a><a href="official-documents.html">▤ Upload Official Document</a><a href="all-files.html">🗂 All Files</a><a href="students.html">♧ Students</a><a href="teachers.html">♙ Teachers</a><a href="system-health.html">♥ System Health</a><button type="button" data-theme>◐ Theme</button><button type="button" data-logout>↪ Logout</button></nav></aside>
+  <div class="app"><aside class="side"><div class="brand"><img class="brandlogo" src="../asset/rmcti-logo-128.webp" alt="RMCTI logo"><span>RMCTI</span></div><nav class="nav"><a href="dashboard">⌂ Dashboard</a><a href="attachments">📎 Attach File</a><a href="official-documents">▤ Upload Official Document</a><a href="all-files">🗂 All Files</a><a href="students">♧ Students</a><a href="teachers">♙ Teachers</a><a href="system-health">♥ System Health</a><button type="button" data-theme>◐ Theme</button><button type="button" data-logout>↪ Logout</button></nav></aside>
   <main class="main"><header class="top"><div><button type="button" class="btn secondary menu" data-menu aria-label="Open navigation" aria-expanded="false">☰</button> <b>All Files</b></div><span class="muted" data-user></span></header>
   <section class="content"><div class="fm-head"><div><h1>All Files</h1><p class="muted" style="margin:0">Browse uploaded RMCTI files in a compact file-manager layout.</p></div><div class="fm-tools"><button class="btn secondary" id="refresh">↻ Refresh</button></div></div>
   <div class="fm-summary"><div class="fm-stat"><b id="total-count">—</b><span>Loaded files</span></div><div class="fm-stat"><b id="r2-count">—</b><span>Loaded from R2</span></div><div class="fm-stat"><b id="total-size">—</b><span>Loaded file size</span></div></div>
@@ -18,7 +19,7 @@
   <div id="files" class="fm-grid" aria-live="polite"><div class="fm-empty"><strong>Loading files…</strong>Please wait.</div></div>
   <div style="display:flex;justify-content:center;padding:18px"><button type="button" class="btn secondary" id="load-more" hidden>Load more files</button></div>
   </section></main></div>
-  <script src="../js/theme.js?v=motion-20261217"></script><script src="../js/api.js?v=button-progress-1"></script><script src="../js/utils.js?v=motion-20261217"></script><script src="../js/auth.js?v=20261213-portal"></script><script src="../js/app.js?v=interactions-1"></script>
+  <script src="../js/theme.js?v=motion-20261217"></script><script src="../js/api.js?v=clean-urls-1"></script><script src="../js/utils.js?v=motion-20261217"></script><script src="../js/auth.js?v=clean-urls-1"></script><script src="../js/app.js?v=clean-urls-1"></script>
   <script>
   (async()=>{
     const grid=document.getElementById('files'),search=document.getElementById('search'),filter=document.getElementById('type-filter'),count=document.getElementById('count'),more=document.getElementById('load-more');let rows=[],cursor=null,loading=false;

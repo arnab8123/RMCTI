@@ -132,7 +132,7 @@ const Page = (() => {
       if (!user) return;
     } catch (error) {
       if (error.status === 403) {
-        location.href = '../login.html';
+        location.href = '../login';
         return;
       }
       // Never leave dashboard cards visually loading forever after a failed
@@ -174,7 +174,7 @@ const Page = (() => {
           <span class="today-class-copy"><b>${U.esc(c.subject||'')}</b><small>${U.esc(c.class_name||'')} · ${U.esc(c.batch||'')}</small><small>${U.esc(c.teacher_name||'Unassigned')}${c.room?` · ${U.esc(c.room)}`:''}</small></span>
           <span class="badge ${statusClass(c.status)}">${U.esc(c.status||'UPCOMING')}</span>
         </button>`).join('');
-      fill(q('[data-today-classes]'), todayHtml || `<div class="empty-card"><b>No classes today</b><span>There are no classes scheduled for today.</span><a class="btn primary small" href="teacher-classes.html">＋ Schedule Class</a></div>`);
+      fill(q('[data-today-classes]'), todayHtml || `<div class="empty-card"><b>No classes today</b><span>There are no classes scheduled for today.</span><a class="btn primary small" href="teacher-classes">＋ Schedule Class</a></div>`);
 
       fill(q('[data-recent-payments]'), (d.recent_payments||[]).map(p=>`
         <div class="dashboard-list-row">
@@ -186,7 +186,7 @@ const Page = (() => {
       const renderFees = (fees) => {
         feeStats.forEach((key) => setStat(key, U.money(fees[key] || 0)));
         setDashboardContent('[data-pending-fees]', (fees.pending_students || []).map(s => `
-          <a class="dashboard-list-row" href="fee-payment.html?student=${encodeURIComponent(s.student_id)}">
+          <a class="dashboard-list-row" href="fee-payment?student=${encodeURIComponent(s.student_id)}">
             <div><b>${U.esc(s.name)}</b><small>${U.esc(s.student_id)} · ${U.esc(s.status)}</small></div>
             <strong>${U.money(s.amount)}</strong>
           </a>`).join(''), '<div class="empty-card"><b>All caught up</b><span>No fee balances are pending.</span></div>');
@@ -223,7 +223,7 @@ const Page = (() => {
               </div>
             </div>
             <div class="profile-card"><h3>Weekly Schedule</h3>${(c.allocations||[]).map(a=>`<div class="profile-list-row"><div><b>${U.esc(a.teacher_name||'Unassigned')}</b><small>${U.esc(a.subject||c.subject||'')}</small></div><span>${U.esc(a.day)} · ${U.esc(a.start_time)}–${U.esc(a.end_time)}</span></div>`).join('')||'<div class="empty-card"><b>No schedule</b><span>This course has no active schedule allocation.</span></div>'}</div>
-            <div class="right" style="justify-content:flex-end"><a class="btn secondary" href="all-classes.html">Open Courses</a><a class="btn primary" href="teacher-classes.html">Manage Schedule</a></div>`);
+            <div class="right" style="justify-content:flex-end"><a class="btn secondary" href="all-classes">Open Courses</a><a class="btn primary" href="teacher-classes">Manage Schedule</a></div>`);
         }catch(x){U.toast(x.message||'Could not load course details','error')}
       });
 
@@ -1278,7 +1278,7 @@ const Page = (() => {
       });
       m.querySelector('[data-calendar-edit-allocation]')?.addEventListener('click',()=>{
         m.remove();
-        location.href=`teacher-classes.html?edit_allocation=${encodeURIComponent(row.allocation_id)}`;
+        location.href=`teacher-classes?edit_allocation=${encodeURIComponent(row.allocation_id)}`;
       });
     };
 

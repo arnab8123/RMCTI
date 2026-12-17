@@ -64,10 +64,10 @@ document.addEventListener('DOMContentLoaded', () => {
   if (localStorage.getItem('rmcti_user')) {
     Api.get('/auth/me').then((user) => {
       location.href = user.role === 'admin'
-        ? 'admin/dashboard.html'
+        ? 'admin/dashboard'
         : user.role === 'teacher'
-          ? 'teacher/dashboard.html'
-          : 'student/dashboard.html';
+          ? 'teacher/dashboard'
+          : 'student/dashboard';
     }).catch(() => {
       localStorage.removeItem('rmcti_user');
     });
@@ -97,10 +97,10 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       location.href = data.user.role === 'admin'
-        ? 'admin/dashboard.html'
+        ? 'admin/dashboard'
         : data.user.role === 'teacher'
-          ? 'teacher/dashboard.html'
-          : 'student/dashboard.html';
+          ? 'teacher/dashboard'
+          : 'student/dashboard';
     } catch (err) {
       error.textContent = err instanceof TypeError
         ? 'Could not connect to RMCTI. Check your connection and try again.'

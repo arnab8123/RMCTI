@@ -90,19 +90,14 @@ python -m backend.app
 
 The API listens on `http://127.0.0.1:5000` by default. Health check: `GET /health`.
 
-## 8. Serve the frontend
+## 8. Open the frontend
 
-Because the frontend calls the REST API from a browser, serve it through a local HTTP server rather than `file://`:
-
-```bash
-cd frontend
-python -m http.server 5500
-```
-
-Open `http://127.0.0.1:5500/login.html`.
+The same Flask server serves the site at `http://127.0.0.1:5000/`. Open
+`http://127.0.0.1:5000/login` to sign in. It resolves extensionless page URLs
+and redirects old bookmarks while keeping query parameters.
 
 ## Authentication flow
-1. Login at `login.html`.
+1. Sign in at `/login`.
 2. The backend validates the account and returns a JWT.
 3. The server sets the access token in an `HttpOnly`, `SameSite=Lax` cookie; browser JavaScript cannot read the token.
 4. State-changing API requests send the paired CSRF token in `X-CSRF-TOKEN`.
