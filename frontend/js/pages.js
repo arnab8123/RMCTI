@@ -1136,13 +1136,12 @@ const Page = (() => {
     };
     renderCourseManager();
 
-    /* New presentation-only weekly calendar. It reads the existing effective
-       schedule endpoints and never changes allocation/reschedule semantics. */
+    /* Weekly calendar with date-specific schedule changes. */
     const calendarPanel=q('[data-schedule-calendar]');
     const listPanel=document.querySelector('.schedule-list-panel');
     let calendarWeek=(() => {
       const [y,m,d]=U.today().split('-').map(Number);
-      const x=new Date(y,m-1,d); x.setDate(x.getDate()-x.getDay()+1);
+      const x=new Date(y,m-1,d); x.setDate(x.getDate()-(x.getDay()+6)%7);
       return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`;
     })();
     let calendarRows=[];
@@ -1169,7 +1168,7 @@ const Page = (() => {
       const dayNames=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
       const today=U.today();
       body.innerHTML=`<div class="schedule-week-grid">${dayNames.map((label,i)=>`
-        <div class="schedule-day-column ${dateShift(calendarWeek,i)===today?'today':''} ${dateShift(calendarWeek,i)===today?'mobile-today':''} ${dateShift(calendarWeek,i)===dateShift(today,1)?'mobile-tomorrow':''}">
+        <div data-drop-date="${dateShift(calendarWeek,i)}" class="schedule-day-column ${dateShift(calendarWeek,i)===today?'today':''} ${dateShift(calendarWeek,i)===today?'mobile-today':''} ${dateShift(calendarWeek,i)===dateShift(today,1)?'mobile-tomorrow':''}">
           <div class="schedule-day-head"><b>${label}</b><small>${U.date(dateShift(calendarWeek,i)).slice(0,5)}</small></div>
           <div class="schedule-day-items">${byDay[i].length?byDay[i].map(r=>{
             const isToday=r.date===today;
@@ -1180,7 +1179,7 @@ const Page = (() => {
               const st=new Date(),et=new Date();st.setHours(sh,sm,0,0);et.setHours(eh,em,0,0);
               if(now>et)status='completed'; else if(now>=st&&now<=et)status='ongoing';
             }
-            return `<button type="button" class="calendar-class-item" data-calendar-class="${U.esc(r.class_id)}" data-calendar-allocation="${U.esc(r.allocation_id ?? '')}" data-calendar-date="${U.esc(r.date)}">
+            return `<button type="button" class="calendar-class-item" draggable="${r.allocation_id != null}" data-calendar-class="${U.esc(r.class_id)}" data-calendar-allocation="${U.esc(r.allocation_id ?? '')}" data-calendar-date="${U.esc(r.date)}">
               <span class="calendar-class-time">${U.esc(U.time(r.start_time))}<small>${U.esc(U.time(r.end_time))}</small></span>
               <span class="calendar-class-copy"><b>${U.esc(r.subject||'')}</b><small>${U.esc(r.class_name||'')} · ${U.esc(r.teacher_name||'Unassigned')}</small></span>
               <span class="badge ${status}">${status.toUpperCase()}</span>
@@ -1220,7 +1219,7 @@ const Page = (() => {
     calendarPanel?.querySelector('[data-calendar-teacher]')?.replaceChildren(new Option('All teachers',''),...teachers.map(t=>new Option(`${t.name} · ${t.teacher_id}`,t.id)));
     calendarPanel?.querySelector('[data-week-prev]')?.addEventListener('click',()=>{calendarWeek=dateShift(calendarWeek,-7);loadCalendar()});
     calendarPanel?.querySelector('[data-week-next]')?.addEventListener('click',()=>{calendarWeek=dateShift(calendarWeek,7);loadCalendar()});
-    calendarPanel?.querySelector('[data-week-today]')?.addEventListener('click',()=>{calendarWeek=(()=>{const [y,m,d]=U.today().split('-').map(Number),x=new Date(y,m-1,d);x.setDate(x.getDate()-x.getDay()+1);return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`})();loadCalendar()});
+    calendarPanel?.querySelector('[data-week-today]')?.addEventListener('click',()=>{calendarWeek=(()=>{const [y,m,d]=U.today().split('-').map(Number),x=new Date(y,m-1,d);x.setDate(x.getDate()-(x.getDay()+6)%7);return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`})();loadCalendar()});
     calendarPanel?.querySelector('[data-calendar-course]')?.addEventListener('change',renderCalendar);
     calendarPanel?.querySelector('[data-calendar-teacher]')?.addEventListener('change',renderCalendar);
     calendarPanel?.querySelectorAll('[data-schedule-view]').forEach(btn=>btn.addEventListener('click',()=>setCalendarView(btn.dataset.scheduleView)));
@@ -1282,7 +1281,60 @@ const Page = (() => {
       });
     };
 
+    let draggedClass=null;
+    let dragFinished=0;
+    const calendarBody=q('[data-schedule-calendar-body]');
+    const clearDrop=()=>calendarBody?.querySelectorAll('[data-drop-date]').forEach(el=>el.style.removeProperty('outline'));
+    const moveClass=(row,targetDate)=>{
+      const week=calendarWeek;
+      const modal=U.modal('Move class',`<form class="form" data-move-class>
+        <div class="full"><b>${U.esc(row.class_name)} · ${U.esc(row.subject)}</b><p>${U.esc(row.teacher_name||'Assigned teacher')}</p>
+        <p>Move to <b>${U.esc(new Date(targetDate+'T12:00:00').toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'}))}</b></p>
+        <small class="muted">This change applies to this week. The regular timetable resumes next week. Existing attendance for the moved session may be cleared.</small></div>
+        <div><label class="label">Start time</label><input class="input" type="time" name="start_time" value="${U.esc(row.start_time)}" required></div>
+        <div><label class="label">End time</label><input class="input" type="time" name="end_time" value="${U.esc(row.end_time)}" required></div>
+        <p class="full error-text" data-move-error role="alert"></p>
+        <div class="full right"><button type="button" class="btn secondary" data-close>Cancel</button><button type="submit" class="btn primary">Save time</button></div>
+      </form>`);
+      modal.querySelector('form').onsubmit=async event=>{
+        event.preventDefault();
+        const form=event.currentTarget, data=formObj(form),error=form.querySelector('[data-move-error]'),button=form.querySelector('[type=submit]');
+        if(button.disabled)return;
+        error.textContent='';
+        if(data.start_time>=data.end_time){error.textContent='End time must be after start time.';return;}
+        button.disabled=true;
+        try{
+          await Api.post('/schedule-exceptions',{class_id:row.class_id,allocation_id:row.allocation_id,teacher_id:row.teacher_id,
+            week_start:week,kind:'weekly_time',schedule_date:row.date,target_date:targetDate,...data});
+          modal.remove();await loadCalendar();U.toast('Class moved for this week');
+        }catch(errorResponse){error.textContent=errorResponse.message||'Could not move the class';}
+        finally{button.disabled=false;}
+      };
+    };
+    calendarBody?.addEventListener('dragstart',event=>{
+      const item=event.target.closest('[data-calendar-allocation]');
+      draggedClass=item&&calendarRows.find(row=>String(row.allocation_id)===item.dataset.calendarAllocation&&row.date===item.dataset.calendarDate&&String(row.class_id)===item.dataset.calendarClass);
+      if(!draggedClass?.allocation_id){event.preventDefault();return;}
+      event.dataTransfer.effectAllowed='move';
+      event.dataTransfer.setData('text/plain',String(draggedClass.allocation_id));
+    });
+    calendarBody?.addEventListener('dragover',event=>{
+      const column=event.target.closest('[data-drop-date]');
+      if(!draggedClass||!column)return;
+      event.preventDefault();event.dataTransfer.dropEffect='move';clearDrop();
+      column.style.outline='2px solid var(--primary)';
+    });
+    calendarBody?.addEventListener('drop',event=>{
+      const column=event.target.closest('[data-drop-date]');
+      if(!draggedClass||!column)return;
+      event.preventDefault();
+      const row=draggedClass;draggedClass=null;clearDrop();dragFinished=Date.now();
+      moveClass(row,column.dataset.dropDate);
+    });
+    calendarBody?.addEventListener('dragend',()=>{draggedClass=null;clearDrop();dragFinished=Date.now();});
+
     calendarPanel?.querySelector('[data-schedule-calendar-body]')?.addEventListener('click',async e=>{
+      if(Date.now()-dragFinished<350)return;
       const btn=e.target.closest('[data-calendar-class]'); if(!btn)return;
       const allocationId=btn.dataset.calendarAllocation;
       const row=calendarRows.find(x=>String(x.allocation_id)===String(allocationId) && x.date===btn.dataset.calendarDate);

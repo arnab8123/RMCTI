@@ -5,6 +5,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>RMCTI · System Health</title>
+  <style>
+    #health-results h2 { margin: 0 0 12px; }
+    #health-results [data-message] { margin: 12px 0 0; overflow-wrap: anywhere; }
+    #health-results [data-duration] { margin-left: 8px; font-variant-numeric: tabular-nums; }
+    #health-summary { line-height: 1.5; }
+  </style>
   <link rel="icon" href="/favicon.ico?v=20261029" sizes="any">
   <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png?v=20261029">
   <link rel="apple-touch-icon" href="/favicon-192.png?v=20261029">
@@ -58,22 +64,22 @@
         <div class="grid g2" id="health-results">
           <section class="card pad" data-health="website">
             <h2>Website and API</h2>
-            <span class="badge" data-status>Waiting</span>
+            <span class="badge" data-status>Waiting</span><small class="muted" data-duration></small>
             <p class="muted" data-message></p>
           </section>
           <section class="card pad" data-health="database">
             <h2>MySQL Database</h2>
-            <span class="badge" data-status>Waiting</span>
+            <span class="badge" data-status>Waiting</span><small class="muted" data-duration></small>
             <p class="muted" data-message></p>
           </section>
           <section class="card pad" data-health="r2">
             <h2>Cloudflare R2</h2>
-            <span class="badge" data-status>Waiting</span>
+            <span class="badge" data-status>Waiting</span><small class="muted" data-duration></small>
             <p class="muted" data-message></p>
           </section>
           <section class="card pad" data-health="gemini">
             <h2>Gemini</h2>
-            <span class="badge" data-status>Waiting</span>
+            <span class="badge" data-status>Waiting</span><small class="muted" data-duration></small>
             <p class="muted" data-message></p>
           </section>
         </div>
@@ -85,6 +91,6 @@
   <script src="../js/utils.js?v=motion-20261217"></script>
   <script src="../js/auth.js?v=clean-urls-1"></script>
   <script src="../js/app.js?v=clean-urls-1"></script>
-  <script defer src="../js/system-health.js?v=1"></script>
+  <script defer src="../js/system-health.js?v=20261217-2"></script>
 </body>
 </html>

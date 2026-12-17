@@ -1,6 +1,7 @@
 from functools import wraps
 from flask import g, jsonify, request
 from flask_jwt_extended import verify_jwt_in_request, get_jwt_identity
+from sqlalchemy.exc import SQLAlchemyError
 from .models import User
 
 
@@ -42,6 +43,9 @@ def roles(*allowed):
                     return jsonify(success=False, message="Unauthorized"), 403
                 if u.role not in allowed:
                     return jsonify(success=False, message="Unauthorized"), 403
+            except SQLAlchemyError:
+                # Let the database error handler respond without expiring a valid session.
+                raise
             except Exception:
                 return jsonify(success=False, message="Authentication required"), 401
             return fn(*a, **kw)

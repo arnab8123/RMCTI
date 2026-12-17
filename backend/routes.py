@@ -2089,7 +2089,7 @@ def create_schedule_exception():
             for x in old:
                 db.session.delete(x)
             ex=ScheduleException(class_id=cid,allocation_id=allocation_id,week_start=ws,
-                schedule_date=schedule_date,target_date=target_date,start_time=start_time,end_time=end_time,
+                schedule_date=ws+timedelta(days=tc.day_of_week),target_date=target_date,start_time=start_time,end_time=end_time,
                 teacher_id=tc.teacher_id,created_by=current_user().id,kind="weekly_time")
             db.session.add(ex)
             # A moved occurrence is a new session on the target date. Remove any
