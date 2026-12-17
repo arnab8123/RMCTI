@@ -22,7 +22,7 @@
     <meta name="twitter:title" content="RMCTI - Ratna's Modern Computer Training Institute | Est. 2019">
     <meta name="twitter:description" content="Digital education and practical computer training at RMCTI, established in 2019.">
     <meta name="twitter:image" content="https://rmcti.in/asset/rmcti-social-preview.jpg">
-    <script src="js/theme.js?v=shared-1"></script>
+    <script src="js/theme.js?v=motion-20261217"></script>
     <script>
         (() => {
             const navigationType = performance.getEntriesByType('navigation')[0]?.type;
@@ -1011,10 +1011,15 @@
     transition: translate 480ms cubic-bezier(.2, 1.55, .42, 1);
   }
   .hero-type-active .hero-type-letter { transition: translate 115ms ease-out; }
+  /* Give the gradient room for descenders and tightly spaced letter edges.
+     Matching negative margins keep the magnetic slots and line breaks fixed. */
+  #home .hero-title .text-gradient { padding-block: .16em; }
   #home .hero-title .text-gradient:has(.hero-type-letter) { background-image: none; }
   #home .hero-title .text-gradient .hero-type-letter {
+    padding: .16em .1em;
+    margin: -.16em -.1em;
     background: linear-gradient(105deg, #663706, #995516 44%, #c17b24 73%, #e2ae54);
-    background-size: var(--hero-type-gradient-width, 100%) 100%;
+    background-size: calc(var(--hero-type-gradient-width, 100%) + .2em) 100%;
     background-position: var(--hero-type-gradient-offset, 0px) center;
     background-repeat: no-repeat;
     background-clip: text;
@@ -1032,7 +1037,7 @@
 <link rel="stylesheet" href="css/landing-tailwind.css?v=1">
 <script defer src="js/landing-downloads.js?v=interactions-1"></script>
 
-<link rel="stylesheet" href="css/interactions.css?v=magnetic-search-1"><script defer src="js/interactions.js?v=magnetic-search-1"></script>
+<link rel="stylesheet" href="css/interactions.css?v=motion-20261217"><script defer src="js/interactions.js?v=motion-20261217"></script>
 <script defer src="js/hero-type.js?v=1"></script>
 </head>
 <body class="antialiased">
@@ -1308,11 +1313,6 @@
         </form>
     </dialog>
 
-    <div id="messageBox" class="fixed bottom-5 right-5 transform translate-y-20 opacity-0 bg-green-500 text-white px-6 py-3 rounded-lg shadow-lg z-[150] transition-all duration-300 flex items-center gap-3">
-        <i class="fas fa-check-circle"></i>
-        <span id="messageText">Success!</span>
-    </div>
-
     <script>
         const loaderWrapper = document.getElementById('loader-wrapper');
         const mainContent = document.getElementById('main-content');
@@ -1481,17 +1481,6 @@
             if (event.matches && !mobileMenu.hidden) setMobileMenu(false);
         });
 
-        function showMessage(msg) {
-            const msgBox = document.getElementById('messageBox');
-            document.getElementById('messageText').innerText = msg;
-            
-            msgBox.classList.remove('translate-y-20', 'opacity-0');
-            
-            setTimeout(() => {
-                msgBox.classList.add('translate-y-20', 'opacity-0');
-            }, 3000);
-        }
-
         const LANDING_API = (location.hostname === 'localhost' || location.hostname === '127.0.0.1') && location.port === '5500'
             ? 'http://127.0.0.1:5000/api'
             : '/api';
@@ -1538,9 +1527,9 @@
                     return result;
                 });
                 form.reset();
-                showMessage(`Enquiry sent successfully${data.data?.id ? ` · Reference #${data.data.id}` : ''}. Our admin will contact you.`);
+                window.RMCTIMotion.toast(`Enquiry sent successfully${data.data?.id ? ` · Reference #${data.data.id}` : ''}. Our admin will contact you.`);
             } catch (error) {
-                showMessage(error.message || 'Could not send your message.');
+                window.RMCTIMotion.toast(error.message || 'Could not send your message.', 'error');
             } finally {
                 button.disabled = false;
             }

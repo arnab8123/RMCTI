@@ -44,6 +44,7 @@
       : 'light';
   }
 
+  let wipe;
   function toggleTheme(event) {
     // IMPORTANT: the <html> element receives data-theme="light/dark".
     // Never use a generic [data-theme] delegated selector here, because
@@ -53,8 +54,44 @@
       event.stopPropagation();
     }
 
-    const current = root.dataset.theme === 'dark' ? 'dark' : 'light';
-    applyTheme(current === 'dark' ? 'light' : 'dark');
+    const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    const rect = event?.currentTarget?.getBoundingClientRect?.();
+    if (!rect || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      applyTheme(next);
+      return;
+    }
+    if (wipe) wipe.skipTransition();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    if (!document.startViewTransition) {
+      if (!Element.prototype.animate) return applyTheme(next);
+      const ink = document.createElement('div');
+      ink.setAttribute('aria-hidden', 'true');
+      ink.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:none';
+      ink.style.background = next === 'dark' ? '#0b1220' : '#faf6ee';
+      document.body.append(ink);
+      const spread = ink.animate([
+        {clipPath: `circle(0px at ${x}px ${y}px)`},
+        {clipPath: `circle(${Math.ceil(radius)}px at ${x}px ${y}px)`}
+      ], {duration: 350, easing: 'ease-out', fill: 'both'});
+      spread.onfinish = () => {
+        applyTheme(next);
+        ink.animate([{opacity: 1}, {opacity: 0}], 190).onfinish = () => ink.remove();
+      };
+      return;
+    }
+    root.style.setProperty('--wipe-origin', `${x}px ${y}px`);
+    root.style.setProperty('--wipe-size', `${Math.ceil(radius)}px`);
+    root.classList.add('theme-wipe');
+    const transition = wipe = document.startViewTransition(() => applyTheme(next));
+    transition.finished.finally(() => {
+      if (wipe !== transition) return;
+      wipe = null;
+      root.classList.remove('theme-wipe');
+      root.style.removeProperty('--wipe-origin');
+      root.style.removeProperty('--wipe-size');
+    });
   }
 
   renderTheme(getInitialTheme());

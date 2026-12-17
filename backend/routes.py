@@ -2952,7 +2952,9 @@ def _archive_completed_fee_period(assignment, admission_date):
     completed = _enrollment_ist_date(assignment.completed_at)
     if completed is None:
         return
-    joined = _enrollment_ist_date(assignment.assigned_at) or admission_date or completed
+    # Billing starts when the student was assigned to this class, not when the
+    # class was created or when the student was admitted to the institute.
+    joined = _enrollment_ist_date(assignment.assigned_at) or completed
     assignment.completed_fee_periods = [*(assignment.completed_fee_periods or []),
                                         [joined.isoformat(), completed.isoformat()]]
 
@@ -2978,7 +2980,10 @@ def _group_fee_enrollments(rows):
         periods = [(date.fromisoformat(start), date.fromisoformat(end)) for start, end in archived or ()]
         if status == "active" or completed_at:
             completed = _enrollment_ist_date(completed_at)
-            joined = _enrollment_ist_date(assigned_at) or admission_date or completed or today_ist()
+            # Never infer a class enrollment from the student's institute
+            # admission date. Legacy rows without assigned_at begin no earlier
+            # than the completion date (or today for an active enrollment).
+            joined = _enrollment_ist_date(assigned_at) or completed or today_ist()
             periods.append((joined, completed))
         if periods:
             enrollments.setdefault(student_id, {})[class_id] = periods

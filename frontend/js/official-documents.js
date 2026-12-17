@@ -45,7 +45,15 @@
   }
 
   async function loadDocuments() {
-    documents = await Api.get('/admin/official-documents');
+    const refreshed = await Api.get('/admin/official-documents');
+    if (busy) {
+      // A batch can partially succeed. Keep skipped or replaced documents visible.
+      const key = doc => JSON.stringify([doc.document_type, doc.registration_number]);
+      const remaining = new Set(refreshed.map(key));
+      await window.RMCTIMotion.collapse(documents.flatMap((doc, i) =>
+        remaining.has(key(doc)) ? [] : [list.rows[i]]));
+    }
+    documents = refreshed;
     selection.clear();
     renderDocuments();
   }
@@ -91,8 +99,10 @@
         skipped ? `${skipped} changed or were already deleted. Review the refreshed list before retrying.` : '',
         pending ? 'Some R2 objects are queued for cleanup.' : '',
       ].filter(Boolean).join(' ');
+      U.toast(listStatus.textContent, skipped || pending ? 'warning' : 'success');
     } catch (error) {
       listStatus.textContent = `${removed ? `Deleted ${removed} before the request stopped. ` : ''}${error.message || 'Could not delete the selected documents.'}`;
+      U.toast(listStatus.textContent, 'error');
     }
     try {
       await loadDocuments();
@@ -140,6 +150,7 @@
         file
       }, submit);
       status.textContent = 'Official document uploaded.';
+      U.toast(status.textContent);
       form.reset();
       loadDocuments().catch(error => { listStatus.textContent = error.message; });
     } catch (error) {

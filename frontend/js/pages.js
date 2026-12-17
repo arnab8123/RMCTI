@@ -5,6 +5,8 @@ const Page = (() => {
   const fill = (el, html) => { if (el) el.innerHTML = html; };
   const tableEmpty = (cols, message = 'No records found.') => `<tr><td colspan="${cols}" class="empty">${U.esc(message)}</td></tr>`;
 
+  const fold = (control, selector = 'tr') => window.RMCTIMotion.collapse(control.closest(selector));
+
   async function auth(role) { return Auth.role(role); }
 
   async function adminVerifiedAction(title, message, fn) {
@@ -325,12 +327,12 @@ const Page = (() => {
     const search = q('[data-search]'); const status = q('[data-status]'); const body = q('[data-body]');
     const load = async () => {
       const rows = await Api.get('/teachers', { q: search?.value || '', status: status?.value || '' });
-      fill(body, rows.map((t) => `<tr><td>${U.esc(t.teacher_id)}</td><td>${U.esc(t.name)}</td><td>${U.esc(t.gender || '—')}</td><td>${U.esc(t.phone || '—')}</td><td>${U.esc(t.email || '—')}</td><td>${U.esc([...new Set((t.classes || []).map((c) => c.subject))].join(', ') || '—')}</td><td><span class="badge ${U.esc(t.status)}">${U.esc(t.status)}</span></td><td><button class="btn secondary small" data-view="${t.id}">Full Details</button> <button class="btn secondary small" data-idcard="${t.id}">ID Card</button> <button class="btn warning small" data-edit="${t.id}">Edit</button> <button class="btn danger small" data-del="${t.id}">Unregister</button></td></tr>`).join('') || tableEmpty(8));
+      fill(body, rows.map((t) => `<tr><td>${U.esc(t.teacher_id)}</td><td data-swipe-handle>${U.esc(t.name)}</td><td>${U.esc(t.gender || '—')}</td><td>${U.esc(t.phone || '—')}</td><td>${U.esc(t.email || '—')}</td><td>${U.esc([...new Set((t.classes || []).map((c) => c.subject))].join(', ') || '—')}</td><td><span class="badge ${U.esc(t.status)}">${U.esc(t.status)}</span></td><td data-swipe-actions hidden><button class="btn secondary small" data-view="${t.id}">Full Details</button> <button class="btn secondary small" data-idcard="${t.id}">ID Card</button> <button class="btn warning small" data-edit="${t.id}">Edit</button> <button class="btn danger small" data-del="${t.id}">Unregister</button></td></tr>`).join('') || tableEmpty(8));
     };
     search?.addEventListener('input', U.debounce(load)); status?.addEventListener('change', load);
     body?.addEventListener('click', async (e) => {
       const id = e.target.dataset.view || e.target.dataset.idcard || e.target.dataset.edit || e.target.dataset.del; if (!id) return;
-      if (e.target.dataset.del) return adminVerifiedAction('Confirm teacher unregistration', 'Enter an administrator ID and password to confirm. The teacher becomes inactive and historical records remain.', async () => { await Api.del(`/teachers/${id}`); U.toast('Teacher unregistered'); load(); });
+      if (e.target.dataset.del) return adminVerifiedAction('Confirm teacher unregistration', 'Enter an administrator ID and password to confirm. The teacher becomes inactive and historical records remain.', async () => { await Api.del(`/teachers/${id}`); if (status?.value === 'active') await fold(e.target); U.toast('Teacher unregistered'); load(); });
       const t = await Api.get(`/teachers/${id}`);
       if (e.target.dataset.edit) {
         const m = U.modal('Edit teacher', `<form id="editTeacher" class="form">
@@ -443,7 +445,7 @@ const Page = (() => {
 
     const load = async () => {
       students = await Api.get('/students', { q: search?.value || '', status: status?.value || '' });
-      fill(body, students.map((s) => `<tr><td>${U.esc(s.student_id)}</td><td>${U.esc(s.name)}</td><td>${U.esc((s.classes || []).map((c) => c.class_name).join(', ') || '—')}</td><td>${U.esc(s.phone || '—')}</td><td>${U.esc(s.parent?.name || '—')}</td><td>${U.esc(s.parent?.phone || '—')}</td><td><span class="badge ${({PAID:'paid', DUE:'due', PARTIAL:'partial'})[s.fee_status || s.current_month_status] || 'inactive'}">${U.esc(s.fee_status || s.current_month_status || 'N/A')}</span></td><td><button class="btn success small" data-allot="${s.id}">＋ Allot Class</button> <button class="btn secondary small" data-attendance="${s.id}">See Attendance</button> <button class="btn secondary small" data-view="${s.id}">Full Details</button> <button class="btn secondary small" data-idcard="${s.id}">ID Card</button> <button class="btn warning small" data-edit="${s.id}">Edit</button> <button class="btn danger small" data-del="${s.id}">Delete</button></td></tr>`).join('') || tableEmpty(8));
+      fill(body, students.map((s) => `<tr><td>${U.esc(s.student_id)}</td><td data-swipe-handle>${U.esc(s.name)}</td><td>${U.esc((s.classes || []).map((c) => c.class_name).join(', ') || '—')}</td><td>${U.esc(s.phone || '—')}</td><td>${U.esc(s.parent?.name || '—')}</td><td>${U.esc(s.parent?.phone || '—')}</td><td><span class="badge ${({PAID:'paid', DUE:'due', PARTIAL:'partial'})[s.fee_status || s.current_month_status] || 'inactive'}">${U.esc(s.fee_status || s.current_month_status || 'N/A')}</span></td><td data-swipe-actions hidden><button class="btn success small" data-allot="${s.id}">＋ Allot Class</button> <button class="btn secondary small" data-attendance="${s.id}">See Attendance</button> <button class="btn secondary small" data-view="${s.id}">Full Details</button> <button class="btn secondary small" data-idcard="${s.id}">ID Card</button> <button class="btn warning small" data-edit="${s.id}">Edit</button> <button class="btn danger small" data-del="${s.id}">Delete</button></td></tr>`).join('') || tableEmpty(8));
     };
 
     const openAllot = async (studentId) => {
@@ -475,7 +477,7 @@ const Page = (() => {
       const id = e.target.dataset.view || e.target.dataset.edit || e.target.dataset.del || e.target.dataset.allot || e.target.dataset.attendance; if (!id) return;
       if (e.target.dataset.allot) return openAllot(id);
       if (e.target.dataset.attendance) { const st=students.find(x=>String(x.id)===String(id)); if(st) return adminStudentAttendance(st); }
-      if (e.target.dataset.del) return adminVerifiedAction('Delete student permanently', 'This permanently deletes the student, class allotments, fee payments/receipts, attendance and complaints. This action cannot be undone.', async () => { await Api.del(`/students/${id}`); U.toast('Student deleted permanently'); await load(); });
+      if (e.target.dataset.del) return adminVerifiedAction('Delete student permanently', 'This permanently deletes the student, class allotments, fee payments/receipts, attendance and complaints. This action cannot be undone.', async () => { await Api.del(`/students/${id}`); await fold(e.target); U.toast('Student deleted permanently'); await load(); });
       const st = await Api.get(`/students/${id}`);
       if (e.target.dataset.edit) {
         const m=U.modal('Edit student', `<form id="editStudent" class="form">
@@ -783,7 +785,7 @@ const Page = (() => {
         m.querySelector('[data-res-list]')?.addEventListener('click',async ev=>{
           const id=ev.target.closest('[data-res-delete]')?.dataset.resDelete;
           if(!id)return;
-          try{await Api.del(`/schedule-exceptions/${id}`);U.toast('Schedule change undone');await loadSchedule();}catch(x){U.toast(x.message||'Could not undo change','error')}
+          try{await Api.del(`/schedule-exceptions/${id}`);await fold(ev.target,'.card');U.toast('Schedule change undone');await loadSchedule();}catch(x){U.toast(x.message||'Could not undo change','error')}
         });
 
         refreshFields();
@@ -796,7 +798,7 @@ const Page = (() => {
       if(attendance)return openAttendanceHistory(attendance, false);
       if(editAttendance)return openAttendanceHistory(editAttendance, true);
       if(reschedule)return openReschedule(reschedule);
-      if(del)return adminVerifiedAction('Delete class','This permanently removes the class and its teacher/student allocations, fee structures, homework, classwork and attendance records. The class will not appear anywhere after deletion.',async()=>{await Api.del(`/classes/${del}`);U.toast('Class deleted permanently');load()});
+      if(del)return adminVerifiedAction('Delete class','This permanently removes the class and its teacher/student allocations, fee structures, homework, classwork and attendance records. The class will not appear anywhere after deletion.',async()=>{await Api.del(`/classes/${del}`);await fold(e.target,'article');U.toast('Class deleted permanently');load()});
       if(!view)return;
       try{
         const c=await Api.get(`/classes/${view}`);
@@ -824,6 +826,7 @@ const Page = (() => {
               const path = `/classes/${c.id}/students/${sid}`;
               if (completed) await Api.post(`${path}/complete`, {});
               else await Api.del(path);
+              await fold(button);
               m.remove();
               U.toast(completed ? 'Course marked complete' : 'Student removed from course');
               await load();
@@ -895,7 +898,7 @@ const Page = (() => {
         <td><b>${U.esc(f.class_name)}</b></td>
         <td>${U.esc(f.batch)}</td>
         <td>${U.esc(f.subject)}</td>
-        <td>${U.money(f.monthly_fee)}</td>
+        <td data-amount>${U.money(f.monthly_fee)}</td>
         <td>${U.date(f.effective_from)}</td>
         <td>${U.date(f.effective_to)}</td>
         <td><span class="badge ${U.esc(f.status)}">${U.esc(f.status)}</span></td>
@@ -945,7 +948,7 @@ const Page = (() => {
         return;
       }
       if(e.target.dataset.delete){
-        try{await Api.del(`/fee-structures/${id}`);U.toast('Inactive fee structure deleted');await load();}
+        try{await Api.del(`/fee-structures/${id}`);await fold(e.target);U.toast('Inactive fee structure deleted');await load();}
         catch(x){U.toast(x.message||'Could not delete fee structure','error')}
         return;
       }
@@ -1103,7 +1106,7 @@ const Page = (() => {
       renderDayTimes(captureDayTimes());
     }));
 
-    dayTimeList?.addEventListener('click', e => {
+    dayTimeList?.addEventListener('click', async e => {
       const addDay = e.target.closest('[data-add-day-slot]')?.dataset.addDaySlot;
       const removeDay = e.target.closest('[data-remove-day-slot]')?.dataset.removeDaySlot;
       if (addDay !== undefined) {
@@ -1113,10 +1116,11 @@ const Page = (() => {
         return;
       }
       if (removeDay !== undefined) {
-        const state = captureDayTimes();
-        const day = Number(removeDay);
-        if ((state[day] || []).length > 1) state[day].pop();
-        renderDayTimes(state);
+        const slot = e.target.closest('[data-slot-row]');
+        const slots = slot.parentElement;
+        if (slots.children.length < 2 || slots.querySelector('[inert]')) return;
+        await window.RMCTIMotion.collapse(slot);
+        if (slots.children.length === 1) slots.querySelector('[data-remove-day-slot]').disabled = true;
       }
     });
 
@@ -1265,6 +1269,7 @@ const Page = (() => {
           try{
             await Api.del(`/teacher-classes/${row.allocation_id}`);
             m.remove();
+            await window.RMCTIMotion.collapse([...calendarPanel.querySelectorAll('[data-calendar-allocation]')].filter(el => el.dataset.calendarAllocation === String(row.allocation_id)));
             U.toast('Allocation deleted');
             await loadCalendar();
             await load();
@@ -1291,7 +1296,7 @@ const Page = (() => {
     courseManager.addEventListener('click',async e=>{
       const edit=e.target.closest('[data-edit-course]')?.dataset.editCourse;
       const del=e.target.closest('[data-delete-course]')?.dataset.deleteCourse;
-      if(del){return adminVerifiedAction('Delete course','This permanently removes the course and its allocations, student assignments, fee structures and course records.',async()=>{await Api.del(`/classes/${del}`);U.toast('Course deleted');location.reload();});}
+      if(del){return adminVerifiedAction('Delete course','This permanently removes the course and its allocations, student assignments, fee structures and course records.',async()=>{await Api.del(`/classes/${del}`);await fold(e.target,'.card');U.toast('Course deleted');location.reload();});}
       if(!edit)return;
       const c=classes.find(x=>String(x.id)===String(edit)); if(!c)return;
       const m=U.modal('Edit Course',`<form class="form" id="editCourseForm">
@@ -1474,8 +1479,10 @@ const Page = (() => {
 
     body?.addEventListener('click', async (e) => {
       const del = e.target.dataset.del; const edit = e.target.dataset.editAllocation; const deleteClass = e.target.dataset.deleteClass;
-      if (deleteClass) return adminVerifiedAction('Delete class','This permanently removes the class, its allocations, fee structures, homework, classwork and attendance. It will no longer appear anywhere on the website.',async()=>{await Api.del(`/classes/${deleteClass}`);U.toast('Class deleted permanently');load();});
-      if (del) { await Api.del(`/teacher-classes/${del}`); U.toast('Allocation deactivated'); load(); return; }
+      if (deleteClass) return adminVerifiedAction('Delete class','This permanently removes the class, its allocations, fee structures, homework, classwork and attendance. It will no longer appear anywhere on the website.',async()=>{await Api.del(`/classes/${deleteClass}`);
+        await window.RMCTIMotion.collapse([...body.querySelectorAll('[data-edit-allocation]')].filter(btn => btn.dataset.classId === deleteClass).map(btn => btn.closest('tr')));
+        U.toast('Class deleted permanently');load();});
+      if (del) { await Api.del(`/teacher-classes/${del}`); await fold(e.target); U.toast('Allocation deactivated'); load(); return; }
       if (edit) {
         beginAllocationEdit({
           allocation_id: edit,
@@ -1498,6 +1505,7 @@ const Page = (() => {
       U.confirm('Delete schedule slot?', `Delete ${U.esc(slot.day || dayNamesLong[Number(slot.day_of_week)])} ${U.esc(slot.start_time)}–${U.esc(slot.end_time)} from this course?`, async () => {
         try {
           await Api.del(`/teacher-classes/${numericId}`);
+          await fold(e.target, '.card');
           if (String(form.dataset.editId) === String(numericId)) {
             delete form.dataset.editId;
             form.querySelector('button[type="submit"]').textContent = 'Save Schedule';
@@ -1739,7 +1747,7 @@ const Page = (() => {
         `);
         fill(attendanceBody,rows(report.attendance,x=>`<tr><td>${U.esc(x.subject)}</td><td>${U.esc(x.class_name)} · ${U.esc(x.batch)}</td><td>${x.present}</td><td>${x.absent}</td><td>${x.attendance_percent}%</td></tr>`,5,'No attendance records for this month.'));
         fill(teacherBody,rows(report.teacher_workload,x=>`<tr><td>${U.esc(x.teacher_id)}</td><td>${U.esc(x.name)}</td><td>Active</td><td>${x.classes}</td></tr>`,4,'No teacher workload found.'));
-        fill(q('[data-report-payments]'),rows(d.payments,x=>`<tr><td>${U.esc(x.date)}</td><td>${U.esc(x.receipt)}</td><td>${U.esc(x.student)}</td><td>${U.esc(x.student_id)}</td><td>${U.money(x.amount)}</td><td>${U.money(x.discount)}</td><td>${U.esc(x.method)}</td></tr>`,7,'No payments for this fee month.'));
+        fill(q('[data-report-payments]'),rows(d.payments,x=>`<tr><td>${U.esc(x.date)}</td><td>${U.esc(x.receipt)}</td><td>${U.esc(x.student)}</td><td>${U.esc(x.student_id)}</td><td data-amount>${U.money(x.amount)}</td><td data-amount>${U.money(x.discount)}</td><td>${U.esc(x.method)}</td></tr>`,7,'No payments for this fee month.'));
         fill(q('[data-report-attendance-detail]'),rows(d.attendance_records,x=>`<tr><td>${U.esc(x.date)}</td><td>${U.esc(x.student)}</td><td>${U.esc(x.student_id)}</td><td>${U.esc(x.course)}</td><td>${U.esc(x.batch)}</td><td>${U.esc(x.status)}</td></tr>`,6,'No attendance records for this month.'));
         fill(q('[data-report-students]'),rows(d.students,x=>`<tr><td>${U.esc(x.student_id)}</td><td>${U.esc(x.name)}</td><td>${U.esc(x.status)}</td><td>${U.esc(x.admission_date||'—')}</td><td>${U.esc(x.courses||'—')}</td></tr>`,5,'No students found.'));
         fill(q('[data-report-teachers-full]'),rows(d.teachers,x=>`<tr><td>${U.esc(x.teacher_id)}</td><td>${U.esc(x.name)}</td><td>${U.esc(x.status)}</td><td>${U.esc(x.qualification||'—')}</td><td>${x.weekly_classes}</td></tr>`,5,'No teachers found.'));
@@ -1810,7 +1818,7 @@ const Page = (() => {
 
   async function receipts() {
     const search = q('[data-search]');
-    const load = async () => { const rows = await Api.get('/receipts', { q: search?.value || '' }); fill(q('[data-body]'), rows.map((r) => `<tr><td>${U.esc(r.receipt_number)}</td><td>${U.esc(r.student_name)}</td><td>${U.esc(r.month)}</td><td>${U.money(r.amount)}</td><td>${Number(r.discount||0)>0?U.money(r.discount):"—"}</td><td>${U.esc(r.method)}</td><td>${U.datetime(r.generated_at)}</td><td><button class="btn secondary small" data-view-receipt="${r.id}">Print / View</button></td></tr>`).join('') || tableEmpty(7)); };
+    const load = async () => { const rows = await Api.get('/receipts', { q: search?.value || '' }); fill(q('[data-body]'), rows.map((r) => `<tr><td>${U.esc(r.receipt_number)}</td><td>${U.esc(r.student_name)}</td><td>${U.esc(r.month)}</td><td data-amount>${U.money(r.amount)}</td><td data-amount>${Number(r.discount||0)>0?U.money(r.discount):"—"}</td><td>${U.esc(r.method)}</td><td>${U.datetime(r.generated_at)}</td><td><button class="btn secondary small" data-view-receipt="${r.id}">Print / View</button></td></tr>`).join('') || tableEmpty(7)); };
     search?.addEventListener('input', U.debounce(load));
     q('[data-body]')?.addEventListener('click',async e=>{const id=e.target.dataset.viewReceipt;if(!id)return;try{const r=await Api.get(`/receipts/${id}`);await showReceipt(r,false)}catch(x){U.toast(x.message||'Could not load receipt','error')}});
     await load();
@@ -1839,10 +1847,10 @@ const Page = (() => {
       const rows = await Api.get('/teacher/students', { q: search?.value || '' });
       fill(body, rows.map((s) => `<tr class="teacher-student-row">
         <td data-label="ID">${U.esc(s.student_id)}</td>
-        <td data-label="Name"><b>${U.esc(s.name)}</b></td>
+        <td data-swipe-handle data-label="Name"><b>${U.esc(s.name)}</b></td>
         <td data-label="Course">${U.esc((s.classes || []).map((c) => c.class_name).join(', ') || '—')}</td>
         <td data-label="Phone">${U.esc(s.phone || '—')}</td>
-        <td data-label="Action"><button class="btn secondary small" data-view="${s.id}">View</button></td>
+        <td data-swipe-actions hidden><button class="btn secondary small" data-view="${s.id}">View</button></td>
         <td data-label="Photo" class="photo-cell"><img src="${U.photoUrl(s.photo)}" alt="${U.esc(s.name)} photo" class="passport-thumb" loading="lazy" onerror="this.onerror=null;this.src='${U.photoUrl('')}';"></td>
       </tr>`).join('') || tableEmpty(6, 'No assigned students found.'));
     };
@@ -2134,7 +2142,7 @@ const Page = (() => {
         if(status) status.textContent='';
       }
       if(button) button.disabled=false;
-      U.toast(files.length ? `Saved with ${files.length} attachment${files.length===1?'':'s'}` : 'Saved successfully');
+      U.toast(files.length ? `Saved with ${files.length} attachment${files.length===1?'':'s'}` : kind === 'classwork' ? 'Classwork saved' : 'Homework saved');
 
       // Best-effort refresh. If this fails, the upload is still successful.
       try {
@@ -2144,7 +2152,7 @@ const Page = (() => {
         U.toast('Saved successfully, but the classwork list could not refresh. Please reload the page.', 'warning');
       }
     });
-    body?.addEventListener('click', async (e) => { const attachment=e.target.closest('[data-download-classwork]')?.dataset.downloadClasswork; if(attachment){ await openClassworkAttachment(attachment); return; } const id = e.target.dataset.del || e.target.dataset.edit; if (!id) return; if (e.target.dataset.del) { await Api.del(`/${kind}/${id}`); U.toast('Deleted'); load(); return; } const row = records.find((x) => String(x.id) === String(id)); if (!row) return; Object.entries(row).forEach(([k, v]) => { const input = form.querySelector(`[name="${k}"]`); if (input && v != null) input.value = v; }); form.dataset.editId = id; const submitButton=form.querySelector('button[type="submit"], button:not([type])'); if(submitButton) submitButton.textContent = kind === 'homework' ? 'Update homework' : 'Update classwork'; window.scrollTo({ top: 0, behavior: 'smooth' }); });
+    body?.addEventListener('click', async (e) => { const attachment=e.target.closest('[data-download-classwork]')?.dataset.downloadClasswork; if(attachment){ await openClassworkAttachment(attachment); return; } const id = e.target.dataset.del || e.target.dataset.edit; if (!id) return; if (e.target.dataset.del) { await Api.del(`/${kind}/${id}`); await fold(e.target); U.toast(kind === 'classwork' ? 'Classwork deleted' : 'Homework deleted'); load(); return; } const row = records.find((x) => String(x.id) === String(id)); if (!row) return; Object.entries(row).forEach(([k, v]) => { const input = form.querySelector(`[name="${k}"]`); if (input && v != null) input.value = v; }); form.dataset.editId = id; const submitButton=form.querySelector('button[type="submit"], button:not([type])'); if(submitButton) submitButton.textContent = kind === 'homework' ? 'Update homework' : 'Update classwork'; window.scrollTo({ top: 0, behavior: 'smooth' }); });
     await load();
   }
 
@@ -2162,14 +2170,14 @@ const Page = (() => {
     const status=q('[data-status]'), body=q('[data-body]');
     const load=async()=>{
       const rows=await Api.get('/admin/enquiries',{status:status?.value||''});
-      fill(body,rows.map(e=>`<tr><td>${U.datetime(e.created_at)}</td><td><b>${U.esc(e.name)}</b></td><td>${U.esc(e.phone)}</td><td style="white-space:pre-wrap;max-width:360px">${U.esc(e.message)}</td><td><span class="badge ${e.status==='new'?'due':e.status==='resolved'?'paid':'active'}">${U.esc(e.status)}</span></td><td><div class="right"><button type="button" class="btn warning small" data-enquiry-edit="${e.id}">Update</button><button type="button" class="btn danger small" data-enquiry-delete="${e.id}">Delete</button></div></td></tr>`).join('')||tableEmpty(6,'No enquiries yet. Messages sent from the public Contact form will appear here.'));
+      fill(body,rows.map(e=>`<tr><td>${U.datetime(e.created_at)}</td><td data-swipe-handle><b>${U.esc(e.name)}</b></td><td>${U.esc(e.phone)}</td><td style="white-space:pre-wrap;max-width:360px">${U.esc(e.message)}</td><td><span class="badge ${e.status==='new'?'due':e.status==='resolved'?'paid':'active'}">${U.esc(e.status)}</span></td><td data-swipe-actions hidden><div class="right"><button type="button" class="btn warning small" data-enquiry-edit="${e.id}">Update</button><button type="button" class="btn danger small" data-enquiry-delete="${e.id}">Delete</button></div></td></tr>`).join('')||tableEmpty(6,'No enquiries yet. Messages sent from the public Contact form will appear here.'));
       body?.querySelectorAll('[data-enquiry-edit]').forEach(btn=>btn.onclick=async()=>{const item=rows.find(x=>String(x.id)===String(btn.dataset.enquiryEdit));if(!item)return;const m=U.modal('Update enquiry',`<form id="enquiryEdit" class="form"><div><label class="label">Name</label><input class="input" value="${U.esc(item.name)}" disabled></div><div><label class="label">Phone</label><input class="input" value="${U.esc(item.phone)}" disabled></div><div class="full"><label class="label">Message</label><textarea class="input" rows="5" disabled>${U.esc(item.message)}</textarea></div><div><label class="label">Status</label><select class="select" name="status"><option value="new" ${item.status==='new'?'selected':''}>New</option><option value="read" ${item.status==='read'?'selected':''}>Read</option><option value="resolved" ${item.status==='resolved'?'selected':''}>Resolved</option></select></div><div><label class="label">Admin note</label><textarea class="input" name="admin_note" rows="3">${U.esc(item.admin_note||'')}</textarea></div><div class="full right" style="justify-content:flex-end"><button class="btn primary">Save update</button></div></form>`);m.querySelector('#enquiryEdit').onsubmit=async ev=>{ev.preventDefault();try{await Api.put(`/admin/enquiries/${item.id}`,formObj(ev.currentTarget));m.remove();U.toast('Enquiry updated');load()}catch(x){U.toast(x.message,'error')}};});
     };
     body?.addEventListener('click',async ev=>{
       const btn=ev.target.closest('[data-enquiry-delete]'); if(!btn)return;
       const id=btn.dataset.enquiryDelete;
       U.confirm('Delete enquiry?','This permanently deletes the selected enquiry.',async()=>{
-        try{await Api.del(`/admin/enquiries/${id}`);U.toast('Enquiry deleted');await load();}
+        try{await Api.del(`/admin/enquiries/${id}`);await fold(btn);U.toast('Enquiry deleted');await load();}
         catch(err){U.toast(err.message||'Could not delete enquiry','error');}
       });
     });
@@ -2183,16 +2191,16 @@ const Page = (() => {
     const load=async()=>{
       rows=await Api.get('/complaints',{status:status?.value||''});
       fill(body,rows.map(c=>`<tr>
-        <td data-label="Complaint"><b>${U.esc(c.subject)}</b><div class="muted complaint-description">${U.esc(c.description)}</div></td>
+        <td data-swipe-handle data-label="Complaint"><b>${U.esc(c.subject)}</b><div class="muted complaint-description">${U.esc(c.description)}</div></td>
         <td data-label="Class">${U.esc(c.class_name || 'Not mentioned')}</td>
         <td data-label="Status"><span class="badge ${c.status==='resolved'?'paid':c.status==='in_progress'?'active':'due'}">${U.esc(c.status.replace('_',' '))}</span></td>
-        <td data-label="Action"><div class="right"><button class="btn warning small" data-complaint-edit="${c.id}">Update</button><button class="btn danger small" data-complaint-delete="${c.id}">Delete</button></div></td>
+        <td data-swipe-actions hidden><div class="right"><button class="btn warning small" data-complaint-edit="${c.id}">Update</button><button class="btn danger small" data-complaint-delete="${c.id}">Delete</button></div></td>
       </tr>`).join('')||tableEmpty(4,'No complaints found.'));
     };
     status?.addEventListener('change',load);
     body?.addEventListener('click',async e=>{
       const deleteButton=e.target.closest('[data-complaint-delete]');
-      if(deleteButton){const id=deleteButton.dataset.complaintDelete;U.confirm('Delete complaint?','This permanently deletes the selected complaint.',async()=>{try{await Api.del(`/complaints/${id}`);U.toast('Complaint deleted');await load();}catch(err){U.toast(err.message||'Could not delete complaint','error');}});return;}
+      if(deleteButton){const id=deleteButton.dataset.complaintDelete;U.confirm('Delete complaint?','This permanently deletes the selected complaint.',async()=>{try{await Api.del(`/complaints/${id}`);await fold(deleteButton);U.toast('Complaint deleted');await load();}catch(err){U.toast(err.message||'Could not delete complaint','error');}});return;}
       const id=e.target.closest('[data-complaint-edit]')?.dataset.complaintEdit;if(!id)return;
       const c=rows.find(x=>String(x.id)===String(id));if(!c)return;
       const m=U.modal('Update complaint',`<form id="complaintEdit" class="form">
@@ -2257,7 +2265,7 @@ const Page = (() => {
     list?.addEventListener('click',async e=>{
       const open=e.target.closest('[data-open-file]')?.dataset.openFile;
       const del=e.target.closest('[data-delete-file]')?.dataset.deleteFile;
-      if(del){U.confirm('Delete attachment?', 'This file will be permanently deleted from the institute notice board.', async()=>{try{await Api.del(`/admin/attachments/${del}`);U.toast('File deleted');load();}catch(x){U.toast(x.message,'error')}});return;}
+      if(del){U.confirm('Delete attachment?', 'This file will be permanently deleted from the institute notice board.', async()=>{try{await Api.del(`/admin/attachments/${del}`);await fold(e.target,'article');U.toast('File deleted');load();}catch(x){U.toast(x.message,'error')}});return;}
       if(!open)return;
       try{const r=await fetch(`${API}/attachments/${open}/download`,{credentials:'include'});if(!r.ok){let message='Could not open file';try{const body=await r.json();message=body.message||body.error||message;}catch(_){}throw Error(message);}const blob=await r.blob();const url=URL.createObjectURL(blob);window.open(url,'_blank','noopener');setTimeout(()=>URL.revokeObjectURL(url),60000);}catch(x){U.toast(x.message||'Could not open file','error')}
     });
@@ -2281,7 +2289,7 @@ const Page = (() => {
     const d = await Api.get('/student/dashboard'); const f = await Api.get(`/fees/student/${d.student.id}`);
     const totalDue=Number(f.total_due||0);
     const totalPaid=Number(f.total_paid||0);
-    fill(q('[data-fees]'), `<div class="g3"><div><div class="muted">Current monthly fee</div><div class="statv">${U.money(f.current_monthly_fee)}</div></div><div><div class="muted">Total Paid</div><div class="statv">${U.money(f.total_paid ?? totalPaid)}</div><small class="muted">Actual cash received</small></div><div><div class="muted">Total Discount</div><div class="statv">${U.money(f.total_discount||0)}</div><small class="muted">Fee waivers / discounts</small></div><div><div class="muted">Total Remaining</div><div class="statv">${U.money(f.total_remaining ?? totalDue)}</div><small class="muted">After payments and discounts</small></div></div><div class="table" style="margin-top:18px"><table><thead><tr><th>Month</th><th>Original Fee</th><th>Paid</th><th>Discount</th><th>Remaining</th><th>Status</th><th>Payment Date</th><th>Receipt</th></tr></thead><tbody>${(f.history || []).map((h) => `<tr><td>${U.esc(h.month_label)}</td><td>${U.money(h.original_due ?? h.amount)}</td><td>${U.money(h.paid_amount)}</td><td>${U.money(h.discount_amount||0)}</td><td><b>${U.money(h.due_amount)}</b></td><td><span class="badge ${h.status === 'PAID' ? 'paid' : h.status === 'PARTIAL' ? 'partial' : h.status === 'DUE' ? 'due' : 'inactive'}">${U.esc(h.status)}</span></td><td>${h.payment_date ? U.date(h.payment_date) : '—'}</td><td>${U.esc(h.receipt_number || '—')}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">No fee history.</td></tr>'}</tbody></table></div>`);
+    fill(q('[data-fees]'), `<div class="g3"><div><div class="muted">Current monthly fee</div><div class="statv">${U.money(f.current_monthly_fee)}</div></div><div><div class="muted">Total Paid</div><div class="statv">${U.money(f.total_paid ?? totalPaid)}</div><small class="muted">Actual cash received</small></div><div><div class="muted">Total Discount</div><div class="statv">${U.money(f.total_discount||0)}</div><small class="muted">Fee waivers / discounts</small></div><div><div class="muted">Total Remaining</div><div class="statv">${U.money(f.total_remaining ?? totalDue)}</div><small class="muted">After payments and discounts</small></div></div><div class="table" style="margin-top:18px"><table><thead><tr><th>Month</th><th>Original Fee</th><th>Paid</th><th>Discount</th><th>Remaining</th><th>Status</th><th>Payment Date</th><th>Receipt</th></tr></thead><tbody>${(f.history || []).map((h) => `<tr><td>${U.esc(h.month_label)}</td><td data-amount>${U.money(h.original_due ?? h.amount)}</td><td data-amount>${U.money(h.paid_amount)}</td><td data-amount>${U.money(h.discount_amount||0)}</td><td><b data-amount>${U.money(h.due_amount)}</b></td><td><span class="badge ${h.status === 'PAID' ? 'paid' : h.status === 'PARTIAL' ? 'partial' : h.status === 'DUE' ? 'due' : 'inactive'}">${U.esc(h.status)}</span></td><td>${h.payment_date ? U.date(h.payment_date) : '—'}</td><td>${U.esc(h.receipt_number || '—')}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">No fee history.</td></tr>'}</tbody></table></div>`);
   }
 
 
