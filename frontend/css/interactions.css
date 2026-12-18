@@ -106,39 +106,65 @@ body button.btn.motion-saved:disabled {
 }
 @keyframes draw-bar { from { transform:scaleX(0); } to { transform:scaleX(1); } }
 
-/* Each day shares the same hour tracks, even when one has concurrent classes. */
-.schedule-calendar-body { overflow:auto; max-height: min(74vh,850px); isolation:isolate; }
+/* Monthly student attendance. */
+.attendance-view { padding: 2px; }
+.attendance-view .attendance-topbar { margin-bottom: 16px; }
+.attendance-view .attendance-title { font-size: 20px; }
+.attendance-view .attendance-nav { gap: 6px; }
+.attendance-view .attendance-nav-btn { margin:0; }
+.attendance-view .attendance-summary { grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+.attendance-view .attendance-stat { padding:12px; background:var(--surface); gap:7px; }
+.attendance-view .attendance-stat b { font-size:22px; }
+.attendance-view .attendance-calendar-wrap { border-radius:14px; background:var(--muted-surface); padding:8px; }
+.attendance-view .attendance-calendar { gap:5px; overflow:visible; }
+.attendance-view .att-weekday { background:transparent; border:0; padding:6px 0; }
+.attendance-view .att-day { min-width:0; min-height:60px; border:1px solid var(--border); border-radius:9px; margin:0; padding:6px 3px; display:flex; flex-direction:column; gap:2px; color:var(--text); background:var(--surface); cursor:pointer; font:inherit; }
+.attendance-view .att-day.present { background:color-mix(in srgb,var(--success) 15%,var(--surface)); color:var(--success); border-color:color-mix(in srgb,var(--success) 30%,var(--border)); }
+.attendance-view .att-day.absent { background:color-mix(in srgb,var(--danger) 14%,var(--surface)); color:var(--danger); border-color:color-mix(in srgb,var(--danger) 30%,var(--border)); }
+.attendance-view .att-day.future { color:var(--muted); background:transparent; border-style:dashed; }
+.attendance-view .att-day.empty-day { border:0; background:transparent; pointer-events:none; }
+.attendance-view .att-day .att-date-number { background:transparent; width:auto; height:auto; font-size:15px; font-weight:750; }
+.attendance-view .att-status-symbol { line-height:1; min-height:14px; font-weight:850; }
+.attendance-view .att-day[aria-current="date"] { box-shadow:inset 0 0 0 1px var(--primary); }
+.attendance-view .att-day[aria-pressed="true"] { outline:2px solid var(--primary); outline-offset:-2px; }
+.attendance-view .att-day:focus-visible { outline:2px solid var(--primary); outline-offset:1px; }
+.attendance-view .attendance-day-detail { margin-top:14px; background:var(--muted-surface); border:1px solid var(--border); border-radius:12px; padding:12px; font-size:13px; color:var(--text); }
+.attendance-day-detail h3 { margin:0 0 8px; font-size:15px; }
+.attendance-session { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 0; border-top:1px solid var(--border); }
+.attendance-session small { display:block; color:var(--muted); margin-top:2px; }
+@media (prefers-reduced-motion:no-preference) {
+    .attendance-view button.att-day { animation:attendance-day-enter .27s ease-out both; animation-delay:var(--day-delay,0ms); }
+    .attendance-day-detail > * { animation:attendance-day-enter .22s ease-out both; }
+}
+@keyframes attendance-day-enter { from { opacity:0; scale:.92; translate:0 5px; } to { opacity:1; scale:1; translate:0 0; } }
+@media(max-width:600px) {
+    .attendance-view .attendance-stat { padding:8px 5px; gap:4px; }
+    .attendance-view .attendance-stat b { font-size:17px; }
+    .attendance-view .attendance-stat span:not(.attendance-stat-dot) { font-size:10px; }
+    .attendance-view .attendance-calendar-wrap { padding:5px; }
+    .attendance-view .attendance-calendar { gap:3px; }
+    .attendance-view .att-day { min-height:44px; padding:4px 1px; }
+    .attendance-view .att-day .att-date-number { font-size:12px; }
+}
+
+/* Weekly calendar with independent day columns. */
+.schedule-calendar-body { overflow:visible; max-height:none; isolation:isolate; }
 .schedule-calendar-body[aria-busy] { opacity:.55; }
 .schedule-calendar-body .schedule-week-grid {
-    grid-template-columns: 72px repeat(7,minmax(140px,1fr));
-    grid-template-rows: auto repeat(var(--hours), minmax(94px,auto));
-    min-width:1052px;
-    overflow:visible;
+    grid-template-columns: repeat(7,minmax(0,1fr));
+    min-width:0;
+    overflow:hidden;
 }
-.schedule-week-grid :is(.schedule-day-column,.time-axis) {
-    display:grid;
-    grid-row:1 / -1;
-    grid-template-rows:subgrid;
+.schedule-week-grid .schedule-day-column {
+    min-width:0;
     min-height:0;
 }
-.schedule-week-grid .time-axis {
-    position:sticky;
-    left:0;
-    z-index:3;
-    background:var(--muted-surface);
-    border-right:1px solid var(--border);
-    color:var(--muted);
-    font-size:12px;
-    font-weight:650;
-    font-variant-numeric:tabular-nums;
-}
-.time-axis > div:not(.schedule-day-head) { padding:15px 5px; text-align:center; border-bottom:1px solid var(--border); }
-.schedule-week-grid .schedule-day-head { align-items:center; display:flex; justify-content:space-between; padding:11px 9px; z-index:2; }
+.schedule-week-grid .schedule-day-head { position:static; align-items:center; display:flex; flex-wrap:wrap; justify-content:space-between; padding:9px 7px; }
 .schedule-week-grid .schedule-day-head b { font-size:13px; }
 .schedule-week-grid .schedule-day-head small { font-size:11px; }
 .schedule-week-grid .today .schedule-day-head { background:var(--primary); color:var(--surface); }
 .schedule-week-grid .today .schedule-day-head small { color:inherit; }
-.schedule-week-grid .schedule-day-items { padding:5px; gap:6px; align-content:start; border-bottom:1px solid var(--border); }
+.schedule-week-grid .schedule-day-items { padding:5px; gap:6px; align-content:start; }
 .schedule-week-grid .calendar-class-item {
     display:grid;
     grid-template-columns:minmax(0,1fr);
@@ -171,9 +197,12 @@ body button.btn.motion-saved:disabled {
 .schedule-calendar-toolbar .left { display:flex; gap:8px; flex-wrap:wrap; }
 .schedule-calendar-toolbar .left .select { width:auto; max-width:100%; }
 .schedule-calendar-panel { scroll-margin-top:85px; }
-@media (max-width:600px) {
-    .schedule-calendar-body .schedule-week-grid { min-width:1038px; grid-template-columns:58px repeat(7,minmax(140px,1fr)); }
-    .schedule-calendar-body .time-axis { font-size:10px; }
+@media (max-width:800px) {
+    .schedule-calendar-body .schedule-week-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    .schedule-week-grid .schedule-day-column { border-bottom:1px solid var(--border); }
+}
+@media (max-width:480px) {
+    .schedule-calendar-body .schedule-week-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
 .schedule-week-grid .calendar-class-time { font-size:11px; font-variant-numeric:tabular-nums; }
 .schedule-week-grid .calendar-class-copy :is(b,small) { display:block; white-space:normal; overflow-wrap:anywhere; font-size:12px; }
@@ -442,11 +471,28 @@ input[type="checkbox"]:focus-visible {
 }
 
 .global-search-results {
+    /* Keep the result panel above the page flow and centered on the search control. */
+    position: absolute;
+    inset-inline-start: 50%;
     inset-inline-end: auto;
-    inline-size: max-content;
-    min-inline-size: 100%;
-    max-inline-size: min(36rem, calc(100vw - 2rem));
+    inset-block-start: calc(100% + .65rem);
+    inline-size: min(34rem, calc(100vw - 2rem));
+    min-inline-size: 0;
+    max-inline-size: calc(100vw - 2rem);
+    transform: translateX(-50%);
+    transform-origin: 50% 0;
+    z-index: 1000;
     scrollbar-width: none;
+}
+
+/* Skeleton handoff adds a host class while results load. Keep that helper
+   from putting the dropdown back into normal document flow. */
+.global-search-results.motion-skeleton-host {
+    position: absolute;
+}
+
+.global-search-results[hidden] {
+    display: none;
 }
 
 .global-search-results :is(.search-result-copy b, .search-result-copy small, .search-result-meta) {

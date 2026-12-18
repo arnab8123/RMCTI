@@ -419,37 +419,61 @@ const Page = (() => {
           <div class="attendance-stat no-record-stat"><span class="attendance-stat-dot"></span><div><b data-att-no-record>0</b><span>No record</span></div></div>
         </div>
         <div class="attendance-calendar-wrap">
-          <div class="attendance-calendar" data-att-calendar></div>
+          <div class="attendance-calendar" data-att-calendar aria-label="Monthly attendance calendar"></div>
         </div>
         <div class="attendance-legend">
           <span><i class="att-dot present"></i> Present</span>
           <span><i class="att-dot absent"></i> Absent</span>
           <span><i class="att-dot other"></i> No attendance</span>
         </div>
+        <div class="attendance-day-detail" data-att-detail aria-live="polite">Select a date to view its attendance details.</div>
       </div>`);
     const monthEl=modal.querySelector('[data-att-month]'), cal=modal.querySelector('[data-att-calendar]');
     const presentEl=modal.querySelector('[data-att-present]'), absentEl=modal.querySelector('[data-att-absent]'), noRecordEl=modal.querySelector('[data-att-no-record]');
     const key=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
+    const detail=modal.querySelector('[data-att-detail]');
+    let request=0, records={};
+    const today=U.today();
+    const selectDay=(button)=>{
+      cal.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed','false');
+      button.setAttribute('aria-pressed','true');
+      const iso=button.dataset.attDate;
+      const courses=records[iso]?.courses || [];
+      const heading=new Intl.DateTimeFormat('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(new Date(iso+'T12:00:00'));
+      detail.innerHTML=`<h3>${U.esc(heading)}</h3>${courses.length?courses.map(course=>`<div class="attendance-session"><div><b>${U.esc(course.subject||course.course)}</b><small>${U.esc([course.course,course.batch].filter(Boolean).join(' · '))}</small></div><span class="badge ${course.status==='present'?'paid':'due'}">${course.status==='present'?'Present':'Absent'}</span></div>`).join(''):`<p class="muted">${iso>today?'Upcoming date':'No attendance recorded for this date.'}</p>`}`;
+    };
+    cal.addEventListener('click',event=>{
+      const button=event.target.closest('[data-att-date]');
+      if(button)selectDay(button);
+    });
     const render=async()=>{
+      const version=++request;
       const month=key(viewMonth);
       monthEl.textContent=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',month:'long',year:'numeric'}).format(viewMonth);
       fill(cal,'<div class="attendance-loading">Loading attendance…</div>');
+      detail.textContent='Select a date to view its attendance details.';
+      cal.setAttribute('aria-busy','true');
+      for(const el of [presentEl,absentEl,noRecordEl])el.textContent='—';
       try {
         const data=await Api.get(`/students/${student.id}/attendance`,{month});
+        if(version!==request || !modal.isConnected)return;
+        records=data.records||{};
         const first=new Date(viewMonth.getFullYear(),viewMonth.getMonth(),1), last=new Date(viewMonth.getFullYear(),viewMonth.getMonth()+1,0);
         const start=(first.getDay()+6)%7, total=last.getDate();
         let present=0, absent=0, noRecord=0;
         let html=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(x=>`<div class="att-weekday">${x}</div>`).join('');
         for(let i=0;i<start;i++) html+='<div class="att-day empty-day"></div>';
         for(let n=1;n<=total;n++){
-          const iso=`${month}-${String(n).padStart(2,'0')}`, rec=data.records?.[iso], status=rec?.status||'other';
-          if(status==='present') present++; else if(status==='absent') absent++; else noRecord++;
-          const label=status==='present'?'Present':status==='absent'?'Absent':'No attendance record';
-          html+=`<div class="att-day ${status}" title="${label}" aria-label="${iso}: ${label}"><span class="att-date-number">${n}</span></div>`;
+          const iso=`${month}-${String(n).padStart(2,'0')}`, rec=records[iso];
+          const status=rec?.status==='present'?'present':rec?.status==='absent'?'absent':iso>today?'future':'other';
+          if(status==='present') present++; else if(status==='absent') absent++; else if(status==='other') noRecord++;
+          const label=status==='present'?'Present':status==='absent'?'Absent':status==='future'?'Upcoming':'No attendance record';
+          html+=`<button type="button" class="att-day ${status}" data-att-date="${iso}" aria-pressed="false" ${iso===today?'aria-current="date"':''} aria-label="${iso}: ${label}" data-tip="${label}" style="--day-delay:${Math.min(n*12,240)}ms"><span class="att-date-number">${n}</span><span class="att-status-symbol" aria-hidden="true">${status==='present'?'✓':status==='absent'?'×':status==='future'?'':'·'}</span></button>`;
         }
         fill(cal,html);
         presentEl.textContent=present; absentEl.textContent=absent; noRecordEl.textContent=noRecord;
-      } catch(e){ fill(cal,`<div class="attendance-error">${U.esc(e.message||'Could not load attendance')}</div>`); }
+      } catch(e){ if(version===request)fill(cal,`<div class="attendance-error">${U.esc(e.message||'Could not load attendance')}</div>`); }
+      finally{if(version===request)cal.removeAttribute('aria-busy');}
     };
     modal.querySelector('[data-att-prev]').onclick=()=>{viewMonth.setMonth(viewMonth.getMonth()-1);render()};
     modal.querySelector('[data-att-next]').onclick=()=>{viewMonth.setMonth(viewMonth.getMonth()+1);render()};
@@ -1191,29 +1215,24 @@ const Page = (() => {
         (!course || String(r.class_id)===course) &&
         (!teacher || String(r.teacher_id)===teacher)
       );
-      // Align occupied hours across days. Stack simultaneous classes in the same slot.
-      const slots=new Map(), hours=new Set();
+      // Stack each day's classes in chronological order.
+      const slots=new Map();
       for(const row of filtered){
-        const hour=Number(row.start_time.split(':')[0]);
-        hours.add(hour);
-        const key=row.date+'-'+hour;
-        if(!slots.has(key))slots.set(key,[]);
-        slots.get(key).push(row);
+        if(!slots.has(row.date))slots.set(row.date,[]);
+        slots.get(row.date).push(row);
       }
-      const times=[...hours].sort((a,b)=>a-b);
       for(const rows of slots.values())rows.sort((a,b)=>a.start_time.localeCompare(b.start_time, 'en', {numeric:true}) || a.class_name.localeCompare(b.class_name));
       const dayNames=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
       const today=U.today();
-      if(!times.length){
+      if(!filtered.length){
         body.innerHTML='<div class="empty-card"><b>No classes this week</b><span>Try another week or change the filters.</span></div>';
         return;
       }
-      body.innerHTML=`<div class="schedule-week-grid" style="--hours:${times.length}">
-        <div class="time-axis"><div class="schedule-day-head">Time</div>${times.map(hour=>`<div>${U.time(hour+':00')}</div>`).join('')}</div>
+      body.innerHTML=`<div class="schedule-week-grid">
         ${dayNames.map((label,i)=>`
         <div data-drop-date="${dateShift(calendarWeek,i)}" class="schedule-day-column ${dateShift(calendarWeek,i)===today?'today':''}">
           <div class="schedule-day-head"><b>${label}</b><small>${U.date(dateShift(calendarWeek,i)).slice(0,5)}</small></div>
-          ${times.map(hour=>`<div class="schedule-day-items">${(slots.get(dateShift(calendarWeek,i)+'-'+hour)||[]).map(r=>{
+          <div class="schedule-day-items">${(slots.get(dateShift(calendarWeek,i))||[]).map(r=>{
             const isToday=r.date===today;
             let status='scheduled';
             if(isToday){
@@ -1229,7 +1248,7 @@ const Page = (() => {
               <span class="badge ${status}">${r.extra_id?'EXTRA · ':''}${status.toUpperCase()}</span>
               ${movable?'<span class="calendar-grip" aria-hidden="true">⠿</span>':''}
             </button>`;
-          }).join('')}</div>`).join('')}
+          }).join('') || '<div class="calendar-empty">No classes</div>'}</div>
         </div>`).join('')}</div>`;
     };
     const renderChanges=()=>{
