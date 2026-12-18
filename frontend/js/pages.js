@@ -6,6 +6,27 @@ const Page = (() => {
   const tableEmpty = (cols, message = 'No records found.') => `<tr><td colspan="${cols}" class="empty">${U.esc(message)}</td></tr>`;
 
   const fold = (control, selector = 'tr') => window.RMCTIMotion.collapse(control.closest(selector));
+  const saved = button => window.RMCTIMotion.saved(button);
+
+  // Use the loaded timetable so the chart needs no extra dashboard requests.
+  function drawDayChart(container, sessions) {
+    if (!container || !sessions?.length) return;
+    const counts = [0, 0, 0];
+    for (const session of sessions) {
+      const hour = Number(session.start_time?.split(':')[0]);
+      if (Number.isFinite(hour)) counts[hour < 12 ? 0 : hour < 17 ? 1 : 2]++;
+    }
+    if (!counts.some(Boolean)) return;
+    const chart = document.createElement('div');
+    chart.className = 'day-chart';
+    chart.innerHTML = ['Morning', 'Afternoon', 'Evening'].map((label, i) =>
+      `<div data-tip="${['Before noon', 'Noon to 5 PM', 'From 5 PM'][i]} · ${counts[i]} scheduled">
+        <span>${label}</span> <b>${counts[i]}</b>
+        <div class="day-track"><i style="width:${100 * counts[i] / Math.max(...counts)}%"></i></div>
+      </div>`
+    ).join('');
+    container.before(chart);
+  }
 
   async function auth(role) { return Auth.role(role); }
 
@@ -182,6 +203,7 @@ const Page = (() => {
           <strong>${U.money(p.amount)}${Number(p.discount||0)>0?`<small style="display:block;color:var(--muted);font-weight:500">Discount ${U.money(p.discount)}</small>`:''}</strong>
         </div>`).join('') || '<div class="empty-card"><b>No recent payments</b><span>Fee payments will appear here after collection.</span></div>');
 
+      drawDayChart(q('[data-today-classes]'), d.todays_classes);
       const feeStats = ['pending_fees', 'partial_fees', 'fine'];
       const renderFees = (fees) => {
         feeStats.forEach((key) => setStat(key, U.money(fees[key] || 0)));
@@ -264,6 +286,7 @@ const Page = (() => {
       const todayFallback='<div class="empty-card"><b>No classes today</b><span>There are no scheduled classes for you today.</span></div>';
       setDashboardContent('[data-today-classes]', todayRows, todayFallback);
       setDashboardContent('[data-today]', todayRows, todayFallback);
+      drawDayChart(q('[data-today-classes]'), todaysClasses);
 
       const recent=recentClasswork.map((x)=>`<div class="dashboard-list-row"><div><b>${U.esc(x.topic||x.title||'Classwork')}</b><small>${U.esc(x.subject||'')} · ${U.esc(x.class_name||'')} · ${U.date(x.work_date)}</small></div><span class="badge completed">UPDATED</span></div>`).join('');
       setDashboardContent('[data-teacher-recent]', recent, '<div class="empty-card"><b>No recent classwork</b><span>Your latest classwork entries will appear here.</span></div>');
@@ -302,6 +325,7 @@ const Page = (() => {
 
       const todayHtml=todaysClasses.map((c) => `<div class="item"><b>${U.esc(c.subject||'Class')}</b><div>${U.esc(U.time(c.start_time))}–${U.esc(U.time(c.end_time))} · ${U.esc(c.room || 'Room not assigned')}</div></div>`).join('');
       setDashboardContent('[data-today]', todayHtml, '<div class="empty">No class today.</div>');
+      drawDayChart(q('[data-today]'), todaysClasses);
 
       const fee = q('[data-fee]');
       if (fee) {
@@ -362,7 +386,7 @@ const Page = (() => {
             if(file){const up=await Api.upload('/uploads/photo', file, 'photo', btn);payload.photo=up.photo;}
             else if(form.querySelector('[name="photo_clear"]')?.checked){payload.photo=null;}
             if(!String(payload.password||'').trim()) delete payload.password;
-            await Api.put(`/teachers/${id}`,payload); m.remove(); U.toast('Teacher updated'); load();
+            await Api.put(`/teachers/${id}`,payload); await saved(btn); m.remove(); U.toast('Teacher updated'); load();
           } catch (x) { U.toast(x.message || 'Could not update teacher','error'); } finally { btn.disabled=false; }
         };
       } else if (e.target.dataset.idcard) {
@@ -503,7 +527,7 @@ const Page = (() => {
         </form>`);
         const form=m.querySelector('#editStudent');
         form.querySelector('[name="photo_clear"]')?.addEventListener('change',ev=>{const preview=form.querySelector('[data-photo-preview]');if(ev.target.checked){preview.src=U.photoUrl('');preview.classList.add('is-cleared');}else{preview.src=U.photoUrl(st.photo);preview.classList.remove('is-cleared');}});form.querySelector('[name="photo_file"]')?.addEventListener('change',ev=>{const file=ev.target.files?.[0],preview=form.querySelector('[data-photo-preview]');if(!file)return;if(!file.type.startsWith('image/'))return;const url=URL.createObjectURL(file);preview.onload=()=>URL.revokeObjectURL(url);preview.src=url;preview.classList.remove('is-cleared');const clear=form.querySelector('[name="photo_clear"]');if(clear)clear.checked=false;});
-        form.onsubmit=async(ev)=>{ev.preventDefault();const btn=form.querySelector('button[type="submit"]');btn.disabled=true;try{const raw=formObj(form);const file=form.querySelector('[name="photo_file"]')?.files?.[0];const payload={name:raw.name,gender:raw.gender,dob:raw.dob,phone:raw.phone,aadhaar_number:raw.aadhaar_number,school_name:raw.school_name,admission_date:raw.admission_date,status:raw.status,address:raw.address,parent:{name:raw.parent_name,relationship:raw.parent_relationship,phone:raw.parent_phone,email:raw.parent_email,address:raw.parent_address}};if(file){const up=await Api.upload('/uploads/photo', file, 'photo', btn);payload.photo=up.photo;}else if(form.querySelector('[name="photo_clear"]')?.checked){payload.photo=null;}if(String(raw.password||'').trim())payload.password=raw.password;await Api.put(`/students/${id}`,payload);m.remove();U.toast('Student updated');load();}catch(x){U.toast(x.message||'Could not update student','error')}finally{btn.disabled=false;}};
+        form.onsubmit=async(ev)=>{ev.preventDefault();const btn=form.querySelector('button[type="submit"]');btn.disabled=true;try{const raw=formObj(form);const file=form.querySelector('[name="photo_file"]')?.files?.[0];const payload={name:raw.name,gender:raw.gender,dob:raw.dob,phone:raw.phone,aadhaar_number:raw.aadhaar_number,school_name:raw.school_name,admission_date:raw.admission_date,status:raw.status,address:raw.address,parent:{name:raw.parent_name,relationship:raw.parent_relationship,phone:raw.parent_phone,email:raw.parent_email,address:raw.parent_address}};if(file){const up=await Api.upload('/uploads/photo', file, 'photo', btn);payload.photo=up.photo;}else if(form.querySelector('[name="photo_clear"]')?.checked){payload.photo=null;}if(String(raw.password||'').trim())payload.password=raw.password;await Api.put(`/students/${id}`,payload);await saved(btn);m.remove();U.toast('Student updated');load();}catch(x){U.toast(x.message||'Could not update student','error')}finally{btn.disabled=false;}};
       } else if (e.target.dataset.idcard) {
         const m=U.modal('Student ID Card', idCard(st,'student')); bindIdCardDownload(m,st,'student');
       } else {
@@ -540,7 +564,7 @@ const Page = (() => {
           if(!start||!end)return U.toast('This legacy record has no session time; choose a scheduled session with a time to edit.','error');
           const rows=[...btn.closest('.card').querySelectorAll('[data-admin-attendance-status]')].map(el=>({student_id:Number(el.dataset.studentId),status:el.value}));
           if(rows.some(x=>!x.student_id))return U.toast('Could not identify a student in this record. Reload and try again.','error');
-          btn.disabled=true; try{await Api.put(`/admin/classes/${classId}/attendance`,{date:dateValue,start_time:start,end_time:end,attendance:rows});U.toast('Attendance saved');d=await Api.get(`/admin/classes/${classId}/attendance/history`);renderHistory(d);}catch(e){U.toast(e.message||'Could not save attendance','error')}finally{btn.disabled=false;}
+          btn.disabled=true; try{await Api.put(`/admin/classes/${classId}/attendance`,{date:dateValue,start_time:start,end_time:end,attendance:rows});await saved(btn);U.toast('Attendance saved');d=await Api.get(`/admin/classes/${classId}/attendance/history`);renderHistory(d);}catch(e){U.toast(e.message||'Could not save attendance','error')}finally{btn.disabled=false;}
         });
         m.querySelector('[data-history-filter]')?.addEventListener('click',async()=>{try{const from=m.querySelector('[data-history-from]').value,to=m.querySelector('[data-history-to]').value;if(from&&to&&from>to)return U.toast('From date cannot be after To date','error');d=await Api.get(`/admin/classes/${classId}/attendance/history`,{from,to});renderHistory(d);}catch(e){U.toast(e.message||'Could not load attendance history','error')}});
         m.querySelector('[data-history-clear]')?.addEventListener('click',async()=>{m.querySelector('[data-history-from]').value=fromDefault;m.querySelector('[data-history-to]').value=toDefault;try{d=await Api.get(`/admin/classes/${classId}/attendance/history`,{from:fromDefault,to:toDefault});renderHistory(d);}catch(e){U.toast(e.message||'Could not load attendance history','error')}});
@@ -769,6 +793,7 @@ const Page = (() => {
             btn.disabled=true;
             try{
               const result=await Api.post('/schedule-exceptions',payload);
+              await saved(btn);
               U.toast(result.message||'Schedule updated');
               await loadSchedule();
             }catch(x){U.toast(x.message||'Could not update schedule','error')}
@@ -975,7 +1000,7 @@ const Page = (() => {
             if(payload.effective_to && payload.effective_to<payload.effective_from) throw Error('Effective To cannot be before Effective From');
             btn.disabled=true;
             await Api.put(`/fee-structures/${id}`,payload);
-            m.remove();U.toast('Fee structure updated and assigned');await load();
+            await saved(btn);m.remove();U.toast('Fee structure updated and assigned');await load();
           }catch(x){U.toast(x.message||'Could not update fee structure','error');btn.disabled=false;}
         };
       }catch(x){U.toast(x.message||'Could not load fee structure','error')}
@@ -1146,6 +1171,8 @@ const Page = (() => {
     })();
     let calendarRows=[];
     let calendarChanges=[];
+    let calendarRequest=0;
+    let calendarView='calendar';
     const dateShift=(iso,delta)=>{
       const [y,m,d]=iso.split('-').map(Number), x=new Date(y,m-1,d);
       x.setDate(x.getDate()+delta);
@@ -1156,6 +1183,7 @@ const Page = (() => {
     const teacherMap=new Map(teachers.map(t=>[Number(t.id),t]));
 
     const renderCalendar=()=>{
+      if(calendarView!=='calendar')return;
       const body=q('[data-schedule-calendar-body]'); if(!body)return;
       const course=String(q('[data-calendar-course]')?.value||'');
       const teacher=String(q('[data-calendar-teacher]')?.value||'');
@@ -1163,14 +1191,29 @@ const Page = (() => {
         (!course || String(r.class_id)===course) &&
         (!teacher || String(r.teacher_id)===teacher)
       );
-      const byDay=Array.from({length:7},()=>[]);
-      filtered.forEach(r=>{const [y,m,d]=r.date.split('-').map(Number);const start=new Date(y,m-1,d);const day=(start.getDay()+6)%7;byDay[day].push(r);});
+      // Align occupied hours across days. Stack simultaneous classes in the same slot.
+      const slots=new Map(), hours=new Set();
+      for(const row of filtered){
+        const hour=Number(row.start_time.split(':')[0]);
+        hours.add(hour);
+        const key=row.date+'-'+hour;
+        if(!slots.has(key))slots.set(key,[]);
+        slots.get(key).push(row);
+      }
+      const times=[...hours].sort((a,b)=>a-b);
+      for(const rows of slots.values())rows.sort((a,b)=>a.start_time.localeCompare(b.start_time, 'en', {numeric:true}) || a.class_name.localeCompare(b.class_name));
       const dayNames=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
       const today=U.today();
-      body.innerHTML=`<div class="schedule-week-grid">${dayNames.map((label,i)=>`
-        <div data-drop-date="${dateShift(calendarWeek,i)}" class="schedule-day-column ${dateShift(calendarWeek,i)===today?'today':''} ${dateShift(calendarWeek,i)===today?'mobile-today':''} ${dateShift(calendarWeek,i)===dateShift(today,1)?'mobile-tomorrow':''}">
+      if(!times.length){
+        body.innerHTML='<div class="empty-card"><b>No classes this week</b><span>Try another week or change the filters.</span></div>';
+        return;
+      }
+      body.innerHTML=`<div class="schedule-week-grid" style="--hours:${times.length}">
+        <div class="time-axis"><div class="schedule-day-head">Time</div>${times.map(hour=>`<div>${U.time(hour+':00')}</div>`).join('')}</div>
+        ${dayNames.map((label,i)=>`
+        <div data-drop-date="${dateShift(calendarWeek,i)}" class="schedule-day-column ${dateShift(calendarWeek,i)===today?'today':''}">
           <div class="schedule-day-head"><b>${label}</b><small>${U.date(dateShift(calendarWeek,i)).slice(0,5)}</small></div>
-          <div class="schedule-day-items">${byDay[i].length?byDay[i].map(r=>{
+          ${times.map(hour=>`<div class="schedule-day-items">${(slots.get(dateShift(calendarWeek,i)+'-'+hour)||[]).map(r=>{
             const isToday=r.date===today;
             let status='scheduled';
             if(isToday){
@@ -1179,12 +1222,14 @@ const Page = (() => {
               const st=new Date(),et=new Date();st.setHours(sh,sm,0,0);et.setHours(eh,em,0,0);
               if(now>et)status='completed'; else if(now>=st&&now<=et)status='ongoing';
             }
-            return `<button type="button" class="calendar-class-item" draggable="${r.allocation_id != null}" data-calendar-class="${U.esc(r.class_id)}" data-calendar-allocation="${U.esc(r.allocation_id ?? '')}" data-calendar-date="${U.esc(r.date)}">
-              <span class="calendar-class-time">${U.esc(U.time(r.start_time))}<small>${U.esc(U.time(r.end_time))}</small></span>
+            const movable=r.allocation_id!=null || r.extra_id!=null;
+            return `<button type="button" class="calendar-class-item" draggable="${movable}" data-calendar-class="${U.esc(r.class_id)}" data-calendar-allocation="${U.esc(r.allocation_id ?? '')}" data-extra-id="${U.esc(r.extra_id ?? '')}" data-calendar-date="${U.esc(r.date)}" data-tip="${U.esc([r.class_name,r.batch,r.teacher_name,r.room].filter(Boolean).join(' · '))}">
+              <span class="calendar-class-time">${U.esc(U.time(r.start_time))} – ${U.esc(U.time(r.end_time))}</span>
               <span class="calendar-class-copy"><b>${U.esc(r.subject||'')}</b><small>${U.esc(r.class_name||'')} · ${U.esc(r.teacher_name||'Unassigned')}</small></span>
-              <span class="badge ${status}">${status.toUpperCase()}</span>
+              <span class="badge ${status}">${r.extra_id?'EXTRA · ':''}${status.toUpperCase()}</span>
+              ${movable?'<span class="calendar-grip" aria-hidden="true">⠿</span>':''}
             </button>`;
-          }).join(''):'<div class="calendar-empty">No classes</div>'}</div>
+          }).join('')}</div>`).join('')}
         </div>`).join('')}</div>`;
     };
     const renderChanges=()=>{
@@ -1197,17 +1242,30 @@ const Page = (() => {
     };
     const loadCalendar=async()=>{
       if(!calendarPanel)return;
+      const request=++calendarRequest;
+      calendarBody.inert=true;
+      calendarBody.setAttribute('aria-busy','true');
       q('[data-week-label]') && (q('[data-week-label]').textContent=prettyWeek(calendarWeek));
       try{
         const packs=await Api.get('/admin/schedule-calendar',{week_start:calendarWeek});
+        if(request!==calendarRequest)return;
         calendarRows=(packs||[]).flatMap(({class_id,class_name,batch,subject,room,schedule})=>(schedule||[]).map(r=>({...r,class_id,class_name,batch,subject,room})));
         calendarChanges=(packs||[]).flatMap(({class_id,changes})=>(changes||[]).map(x=>({...x,class_id})));
-        renderCalendar();
+        setCalendarView(calendarView);
       }catch(error){
+        if(request!==calendarRequest)return;
+        calendarRows=[];calendarChanges=[];
         fill(q('[data-schedule-calendar-body]'),`<div class="empty-card"><b>Calendar unavailable</b><span>${U.esc(error.message||'Could not load the weekly schedule.')}</span></div>`);
+      }finally{
+        if(request===calendarRequest){
+          calendarBody.inert=false;
+          calendarBody.removeAttribute('aria-busy');
+        }
       }
     };
     const setCalendarView=(view)=>{
+      calendarView=view;
+      calendarPanel.querySelector('[data-calendar-help]').hidden=view!=='calendar';
       calendarPanel?.querySelectorAll('[data-schedule-view]').forEach(b=>b.classList.toggle('active',b.dataset.scheduleView===view));
       if(listPanel)listPanel.style.display=view==='list'?'block':'none';
       const body=q('[data-schedule-calendar-body]');
@@ -1224,13 +1282,12 @@ const Page = (() => {
     calendarPanel?.querySelector('[data-calendar-teacher]')?.addEventListener('change',renderCalendar);
     calendarPanel?.querySelectorAll('[data-schedule-view]').forEach(btn=>btn.addEventListener('click',()=>setCalendarView(btn.dataset.scheduleView)));
     const openAllocationDetails=async(row)=>{
-      if(!row || row.allocation_id==null) return;
+      if(!row || (row.allocation_id==null && !row.extra_id)) return;
       const c=classMap.get(Number(row.class_id));
       if(!c)return;
-      const allocation=(c.allocations||[]).find(a=>Number(a.allocation_id)===Number(row.allocation_id));
       const dayNameFull=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
       const exactDate=row.date;
-      const exactDay=dayNameFull[Number(row.day_of_week)] || dayNameFull[(new Date(`${exactDate}T00:00:00`).getDay()+6)%7];
+      const exactDay=dayNameFull[(new Date(`${exactDate}T00:00:00`).getDay()+6)%7];
       const dateText=U.date(exactDate);
       const weekly=(c.allocations||[]).map(a=>`
         <div class="profile-list-row">
@@ -1255,14 +1312,24 @@ const Page = (() => {
           </div>
         </div>
         <div class="profile-card">
+          <h3>Move this week’s class</h3>
+          <div class="move-days">${dayNameFull.map((name,i)=>{
+            const date=dateShift(calendarWeek,i);
+            return `<button type="button" class="btn small secondary" data-move-day="${date}">${name.slice(0,3)} ${date.slice(-2)}</button>`;
+          }).join('')}</div>
+        </div>
+        <div class="profile-card">
           <h3>Existing weekly allocations</h3>
           ${weekly}
         </div>
-        <div class="right" style="justify-content:flex-end;gap:8px">
+        ${row.extra_id?'':`<div class="right" style="justify-content:flex-end;gap:8px">
           <button type="button" class="btn danger" data-calendar-delete-allocation="${U.esc(row.allocation_id)}">Delete allocation</button>
           <button type="button" class="btn primary" data-calendar-edit-allocation="${U.esc(row.allocation_id)}">Edit Schedule</button>
-        </div>`);
+        </div>`}`);
 
+      m.querySelectorAll('[data-move-day]').forEach(day=>day.onclick=()=>{
+        m.remove();moveClass(row,day.dataset.moveDay);
+      });
       m.querySelector('[data-calendar-delete-allocation]')?.addEventListener('click',()=>{
         U.confirm('Delete allocation?',`Delete the recurring ${U.esc(c.class_name)} allocation for ${U.esc(row.teacher_name||'this teacher')} on ${U.esc(exactDay)} at ${U.esc(U.time(row.start_time))}–${U.esc(U.time(row.end_time))}? This does not delete the course or students.`,async()=>{
           try{
@@ -1284,13 +1351,21 @@ const Page = (() => {
     let draggedClass=null;
     let dragFinished=0;
     const calendarBody=q('[data-schedule-calendar-body]');
-    const clearDrop=()=>calendarBody?.querySelectorAll('[data-drop-date]').forEach(el=>el.style.removeProperty('outline'));
+    const classForCard=item=>item && calendarRows.find(row=>String(row.allocation_id??'')===item.dataset.calendarAllocation &&
+      String(row.extra_id??'')===item.dataset.extraId &&
+      row.date===item.dataset.calendarDate && String(row.class_id)===item.dataset.calendarClass);
+    const clearDrop=()=>calendarBody?.querySelector('.drop-target')?.classList.remove('drop-target');
+    const highlightDrop=column=>{
+      if(column?.classList.contains('drop-target'))return;
+      clearDrop();
+      column?.classList.add('drop-target');
+    };
     const moveClass=(row,targetDate)=>{
       const week=calendarWeek;
       const modal=U.modal('Move class',`<form class="form" data-move-class>
         <div class="full"><b>${U.esc(row.class_name)} · ${U.esc(row.subject)}</b><p>${U.esc(row.teacher_name||'Assigned teacher')}</p>
         <p>Move to <b>${U.esc(new Date(targetDate+'T12:00:00').toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'}))}</b></p>
-        <small class="muted">This change applies to this week. The regular timetable resumes next week. Existing attendance for the moved session may be cleared.</small></div>
+        <small class="muted">${row.extra_id?'Choose a future time this week. Extra classes with attendance cannot be moved.':'This change applies to this week. The regular timetable resumes next week. Existing attendance for the moved session may be cleared.'}</small></div>
         <div><label class="label">Start time</label><input class="input" type="time" name="start_time" value="${U.esc(row.start_time)}" required></div>
         <div><label class="label">End time</label><input class="input" type="time" name="end_time" value="${U.esc(row.end_time)}" required></div>
         <p class="full error-text" data-move-error role="alert"></p>
@@ -1302,27 +1377,66 @@ const Page = (() => {
         if(button.disabled)return;
         error.textContent='';
         if(data.start_time>=data.end_time){error.textContent='End time must be after start time.';return;}
+        if(targetDate===row.date && data.start_time===row.start_time && data.end_time===row.end_time){
+          error.textContent='Choose a different day or time.';return;
+        }
         button.disabled=true;
         try{
           await Api.post('/schedule-exceptions',{class_id:row.class_id,allocation_id:row.allocation_id,teacher_id:row.teacher_id,
-            week_start:week,kind:'weekly_time',schedule_date:row.date,target_date:targetDate,...data});
+            week_start:week,kind:row.extra_id?'move_extra':'weekly_time',extra_id:row.extra_id,schedule_date:row.date,target_date:targetDate,...data});
+          await saved(button);
           modal.remove();await loadCalendar();U.toast('Class moved for this week');
         }catch(errorResponse){error.textContent=errorResponse.message||'Could not move the class';}
         finally{button.disabled=false;}
       };
     };
-    calendarBody?.addEventListener('dragstart',event=>{
+    // Reserve only the grip for touch dragging so the rest of the grid can pan.
+    let touchMove;
+    calendarBody?.addEventListener('pointerdown',event=>{
+      if(event.pointerType==='mouse'||!event.isPrimary||!event.target.closest('.calendar-grip'))return;
       const item=event.target.closest('[data-calendar-allocation]');
-      draggedClass=item&&calendarRows.find(row=>String(row.allocation_id)===item.dataset.calendarAllocation&&row.date===item.dataset.calendarDate&&String(row.class_id)===item.dataset.calendarClass);
-      if(!draggedClass?.allocation_id){event.preventDefault();return;}
+      const row=classForCard(item);
+      if(!row)return;
+      touchMove={row,item,id:event.pointerId,x:event.clientX,y:event.clientY};
+      calendarBody.setPointerCapture(event.pointerId);
+    });
+    const touchDay=event=>document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-drop-date]');
+    calendarBody?.addEventListener('pointermove',event=>{
+      if(touchMove?.id!==event.pointerId)return;
+      if(!touchMove.started && Math.hypot(event.clientX-touchMove.x,event.clientY-touchMove.y)<7)return;
+      touchMove.started=true;
+      touchMove.item.classList.add('moving');
+      const rect=calendarBody.getBoundingClientRect();
+      if(event.clientX>rect.right-30)calendarBody.scrollLeft+=14;
+      else if(event.clientX<rect.left+85)calendarBody.scrollLeft-=14;
+      highlightDrop(touchDay(event));
+    });
+    const finishTouch=event=>{
+      if(touchMove?.id!==event.pointerId)return;
+      const {item,row,started}=touchMove;
+      touchMove=null;
+      clearDrop();
+      item.classList.remove('moving');
+      dragFinished=Date.now();
+      if(event.type!=='pointerup'||!item.isConnected)return;
+      const day=touchDay(event);
+      if(!started)openAllocationDetails(row);
+      else if(day)moveClass(row,day.dataset.dropDate);
+    };
+    for(const type of ['pointerup','pointercancel','lostpointercapture'])calendarBody?.addEventListener(type,finishTouch);
+    calendarBody?.addEventListener('dragstart',event=>{
+      if(touchMove){event.preventDefault();return;}
+      const item=event.target.closest('[data-calendar-allocation]');
+      draggedClass=classForCard(item);
+      if(!draggedClass?.allocation_id&&!draggedClass?.extra_id){event.preventDefault();return;}
       event.dataTransfer.effectAllowed='move';
-      event.dataTransfer.setData('text/plain',String(draggedClass.allocation_id));
+      event.dataTransfer.setData('text/plain',String(draggedClass.allocation_id??draggedClass.extra_id));
     });
     calendarBody?.addEventListener('dragover',event=>{
       const column=event.target.closest('[data-drop-date]');
       if(!draggedClass||!column)return;
-      event.preventDefault();event.dataTransfer.dropEffect='move';clearDrop();
-      column.style.outline='2px solid var(--primary)';
+      event.preventDefault();event.dataTransfer.dropEffect='move';
+      highlightDrop(column);
     });
     calendarBody?.addEventListener('drop',event=>{
       const column=event.target.closest('[data-drop-date]');
@@ -1336,8 +1450,7 @@ const Page = (() => {
     calendarPanel?.querySelector('[data-schedule-calendar-body]')?.addEventListener('click',async e=>{
       if(Date.now()-dragFinished<350)return;
       const btn=e.target.closest('[data-calendar-class]'); if(!btn)return;
-      const allocationId=btn.dataset.calendarAllocation;
-      const row=calendarRows.find(x=>String(x.allocation_id)===String(allocationId) && x.date===btn.dataset.calendarDate);
+      const row=classForCard(btn);
       if(row){await openAllocationDetails(row);return;}
       const c=classMap.get(Number(btn.dataset.calendarClass)); if(!c)return;
       U.modal(`${U.esc(c.subject||'Course')} · ${U.esc(c.class_name)}`,`<div class="profile-card"><div class="profile-kicker">${U.esc(c.subject||'Course')}</div><h2 style="margin:4px 0">${U.esc(c.class_name)}</h2><p class="muted">${U.esc(c.batch)}${c.room?` · ${U.esc(c.room)}`:''}</p><div class="detail-grid"><div><small>Students</small><b>${U.esc(c.student_count||0)} / ${U.esc(c.max_students||'—')}</b></div><div><small>Teachers</small><b>${U.esc(new Set((c.allocations||[]).map(a=>a.teacher_id)).size)}</b></div></div></div><div class="profile-card"><h3>Weekly allocation</h3>${(c.allocations||[]).map(a=>`<div class="profile-list-row"><div><b>${U.esc(a.teacher_name||'Unassigned')}</b><small>${U.esc(a.day)}</small></div><span>${U.esc(a.start_time)}–${U.esc(a.end_time)}</span></div>`).join('')||'<div class="empty-card"><b>No allocation</b><span>No active teacher allocation exists for this course.</span></div>'}</div>`);
@@ -1359,7 +1472,7 @@ const Page = (() => {
         <div><label class="label">Max Students</label><input class="input" type="number" min="1" name="max_students" value="${U.esc(c.max_students)}" required></div><div><label class="label">Course Type</label><select class="select" name="course_type"><option value="paid" ${c.course_type!=='free'?'selected':''}>Paid Course</option><option value="free" ${c.course_type==='free'?'selected':''}>Free Course</option></select></div>
         <div class="full right"><button type="button" class="btn secondary" data-close>Cancel</button><button class="btn primary" type="submit">Save Course</button></div>
       </form>`);
-      m.querySelector('#editCourseForm').onsubmit=async ev=>{ev.preventDefault();const btn=ev.currentTarget.querySelector('button[type="submit"]');btn.disabled=true;try{await Api.put(`/classes/${edit}`,formObj(ev.currentTarget));m.remove();U.toast('Course updated');location.reload();}catch(x){U.toast(x.message||'Could not update course','error');btn.disabled=false;}};
+      m.querySelector('#editCourseForm').onsubmit=async ev=>{ev.preventDefault();const btn=ev.currentTarget.querySelector('button[type="submit"]');btn.disabled=true;try{await Api.put(`/classes/${edit}`,formObj(ev.currentTarget));await saved(btn);m.remove();U.toast('Course updated');location.reload();}catch(x){U.toast(x.message||'Could not update course','error');btn.disabled=false;}};
     });
 
     fill(q('[data-class]'), classes.map((c) => `<option value="${c.id}">${U.esc(c.class_name)} · ${U.esc(c.batch)} · ${U.esc(c.subject)}${c.course_type==='free'?' · FREE':' · PAID'}</option>`).join(''));
@@ -1432,12 +1545,13 @@ const Page = (() => {
         renderCourseSummary();
       }
       renderEditScheduleSlots();
-      await load();
+      await Promise.all([load(),loadCalendar()]);
     };
 
     const load = async () => {
       const rows = await Api.get('/classes', { status: 'active' });
       allocationClasses = rows || [];
+      allocationClasses.forEach(c=>classMap.set(Number(c.id),c));
       allocationRows = allocationClasses.flatMap(c => (c.allocations || []).map(a => ({...a, class_id: c.id})));
       const seen = new Set();
       const html = rows.flatMap((c) => (c.allocations || []).map((a) => {
@@ -1449,6 +1563,9 @@ const Page = (() => {
 
     form?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const submit = form.querySelector('button[type="submit"]');
+      if (submit.disabled) return;
+      submit.disabled = true;
       try {
         const id = form.dataset.editId;
         const days = [...form.querySelectorAll('[name="day_of_week_multi"]:checked')].map(x => Number(x.value));
@@ -1498,14 +1615,16 @@ const Page = (() => {
           resetEditSchedulePanel();
           U.toast('Allocation updated');
         }
+        await saved(submit);
         selectedTeacherIds = new Set();
         selectedClassIds = new Set();
         renderTeacherSummary();
         renderCourseSummary();
         form.reset();
         renderDayTimes();
-        await load();
+        await Promise.all([load(),loadCalendar()]);
       } catch (x) { U.toast(x.message || 'Could not save allocation', 'error'); }
+      finally { submit.disabled=false; }
     });
 
     const beginAllocationEdit=(a,classId)=>{
@@ -1534,7 +1653,7 @@ const Page = (() => {
       if (deleteClass) return adminVerifiedAction('Delete class','This permanently removes the class, its allocations, fee structures, homework, classwork and attendance. It will no longer appear anywhere on the website.',async()=>{await Api.del(`/classes/${deleteClass}`);
         await window.RMCTIMotion.collapse([...body.querySelectorAll('[data-edit-allocation]')].filter(btn => btn.dataset.classId === deleteClass).map(btn => btn.closest('tr')));
         U.toast('Class deleted permanently');load();});
-      if (del) { await Api.del(`/teacher-classes/${del}`); await fold(e.target); U.toast('Allocation deactivated'); load(); return; }
+      if (del) { await Api.del(`/teacher-classes/${del}`); await fold(e.target); U.toast('Allocation deactivated'); await Promise.all([load(),loadCalendar()]); return; }
       if (edit) {
         beginAllocationEdit({
           allocation_id: edit,
@@ -2185,6 +2304,7 @@ const Page = (() => {
 
       // The server has confirmed success. From this point onward, UI work is
       // deliberately isolated from the save error handler.
+      await saved(button);
       delete form.dataset.editId;
       if (button) button.textContent=kind==='homework' ? 'Add homework' : 'Add classwork';
       form.reset();
@@ -2223,7 +2343,7 @@ const Page = (() => {
     const load=async()=>{
       const rows=await Api.get('/admin/enquiries',{status:status?.value||''});
       fill(body,rows.map(e=>`<tr><td>${U.datetime(e.created_at)}</td><td data-swipe-handle><b>${U.esc(e.name)}</b></td><td>${U.esc(e.phone)}</td><td style="white-space:pre-wrap;max-width:360px">${U.esc(e.message)}</td><td><span class="badge ${e.status==='new'?'due':e.status==='resolved'?'paid':'active'}">${U.esc(e.status)}</span></td><td data-swipe-actions hidden><div class="right"><button type="button" class="btn warning small" data-enquiry-edit="${e.id}">Update</button><button type="button" class="btn danger small" data-enquiry-delete="${e.id}">Delete</button></div></td></tr>`).join('')||tableEmpty(6,'No enquiries yet. Messages sent from the public Contact form will appear here.'));
-      body?.querySelectorAll('[data-enquiry-edit]').forEach(btn=>btn.onclick=async()=>{const item=rows.find(x=>String(x.id)===String(btn.dataset.enquiryEdit));if(!item)return;const m=U.modal('Update enquiry',`<form id="enquiryEdit" class="form"><div><label class="label">Name</label><input class="input" value="${U.esc(item.name)}" disabled></div><div><label class="label">Phone</label><input class="input" value="${U.esc(item.phone)}" disabled></div><div class="full"><label class="label">Message</label><textarea class="input" rows="5" disabled>${U.esc(item.message)}</textarea></div><div><label class="label">Status</label><select class="select" name="status"><option value="new" ${item.status==='new'?'selected':''}>New</option><option value="read" ${item.status==='read'?'selected':''}>Read</option><option value="resolved" ${item.status==='resolved'?'selected':''}>Resolved</option></select></div><div><label class="label">Admin note</label><textarea class="input" name="admin_note" rows="3">${U.esc(item.admin_note||'')}</textarea></div><div class="full right" style="justify-content:flex-end"><button class="btn primary">Save update</button></div></form>`);m.querySelector('#enquiryEdit').onsubmit=async ev=>{ev.preventDefault();try{await Api.put(`/admin/enquiries/${item.id}`,formObj(ev.currentTarget));m.remove();U.toast('Enquiry updated');load()}catch(x){U.toast(x.message,'error')}};});
+      body?.querySelectorAll('[data-enquiry-edit]').forEach(btn=>btn.onclick=async()=>{const item=rows.find(x=>String(x.id)===String(btn.dataset.enquiryEdit));if(!item)return;const m=U.modal('Update enquiry',`<form id="enquiryEdit" class="form"><div><label class="label">Name</label><input class="input" value="${U.esc(item.name)}" disabled></div><div><label class="label">Phone</label><input class="input" value="${U.esc(item.phone)}" disabled></div><div class="full"><label class="label">Message</label><textarea class="input" rows="5" disabled>${U.esc(item.message)}</textarea></div><div><label class="label">Status</label><select class="select" name="status"><option value="new" ${item.status==='new'?'selected':''}>New</option><option value="read" ${item.status==='read'?'selected':''}>Read</option><option value="resolved" ${item.status==='resolved'?'selected':''}>Resolved</option></select></div><div><label class="label">Admin note</label><textarea class="input" name="admin_note" rows="3">${U.esc(item.admin_note||'')}</textarea></div><div class="full right" style="justify-content:flex-end"><button class="btn primary">Save update</button></div></form>`);m.querySelector('#enquiryEdit').onsubmit=async ev=>{ev.preventDefault();const submit=ev.currentTarget.querySelector('button');if(submit.disabled)return;submit.disabled=true;try{await Api.put(`/admin/enquiries/${item.id}`,formObj(ev.currentTarget));await saved(submit);m.remove();U.toast('Enquiry updated');load()}catch(x){U.toast(x.message,'error')}finally{submit.disabled=false}};});
     };
     body?.addEventListener('click',async ev=>{
       const btn=ev.target.closest('[data-enquiry-delete]'); if(!btn)return;
@@ -2262,7 +2382,7 @@ const Page = (() => {
         <div class="full"><label class="label">Admin note</label><textarea class="input" name="admin_note" rows="3">${U.esc(c.admin_note||'')}</textarea></div>
         <div class="full right" style="justify-content:flex-end"><button type="button" class="btn secondary" data-close>Cancel</button><button class="btn primary" type="submit">Save update</button></div>
       </form>`);
-      m.querySelector('#complaintEdit').onsubmit=async ev=>{ev.preventDefault();const btn=ev.currentTarget.querySelector('button[type="submit"]');btn.disabled=true;try{await Api.put(`/complaints/${id}`,formObj(ev.currentTarget));m.remove();U.toast('Complaint updated');load()}catch(x){U.toast(x.message,'error')}finally{btn.disabled=false;}};
+      m.querySelector('#complaintEdit').onsubmit=async ev=>{ev.preventDefault();const btn=ev.currentTarget.querySelector('button[type="submit"]');btn.disabled=true;try{await Api.put(`/complaints/${id}`,formObj(ev.currentTarget));await saved(btn);m.remove();U.toast('Complaint updated');load()}catch(x){U.toast(x.message,'error')}finally{btn.disabled=false;}};
     });
     await load();
   }

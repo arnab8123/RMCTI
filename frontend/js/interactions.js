@@ -102,7 +102,7 @@
   function prepareHold(button) {
     if (button.hasAttribute('data-hold-ready')) return;
     button.dataset.holdReady = '';
-    button.title = holdInstructions;
+    button.dataset.tip = 'Hold to confirm. Release early to cancel.';
     button.setAttribute('aria-description', `${holdInstructions} Hold for three quarters of a second, or activate twice with an assistive control.`);
   }
 
@@ -340,6 +340,21 @@
     if (node.classList.contains('loading-skeleton') || !/^loading\b/i.test(node.textContent.trim())) return;
     node.classList.add('loading-skeleton');
     node.innerHTML = '<span class="skeleton-line wide" aria-hidden="true"></span><span class="skeleton-line medium" aria-hidden="true"></span><span class="skeleton-line short" aria-hidden="true"></span>';
+  }
+
+  // Called only after the final write succeeds, before a dialog is dismissed.
+  async function saved(button) {
+    if (!button?.isConnected) return;
+    const wasDisabled = button.disabled;
+    const label = button.getAttribute('aria-label');
+    button.disabled = true;
+    button.setAttribute('aria-label', 'Saved');
+    button.classList.add('motion-saved');
+    await new Promise(resolve => setTimeout(resolve, reduceMotion.matches ? 350 : 720));
+    button.classList.remove('motion-saved');
+    if (label === null) button.removeAttribute('aria-label');
+    else button.setAttribute('aria-label', label);
+    button.disabled = wasDisabled;
   }
 
   async function withButtonProgress(button, send, label = 'Sending') {
@@ -589,6 +604,28 @@
     tray.inert = false;
   }
 
+  let hintShown = false;
+  const swipeHint = new IntersectionObserver(entries => {
+    const row = entries.find(entry => entry.isIntersecting)?.target;
+    if (!row || hintShown || reduceMotion.matches || !row.isConnected) return;
+    hintShown = true;
+    swipeHint.disconnect();
+    try {
+      if (localStorage.getItem('rmcti-swipe-seen')) return;
+      localStorage.setItem('rmcti-swipe-seen', '1');
+    } catch {}
+    if (activeRow || document.hidden) return;
+    const state = rowActions(row, row.querySelector('.swipe-name'));
+    state.preview = true;
+    state.tray.setAttribute('aria-hidden', 'true');
+    requestAnimationFrame(() => {
+      if (activeRow !== state) return;
+      row.style.setProperty('--swipe-x', -Math.min(92, state.width) + 'px');
+      state.tray.style.setProperty('--reveal', Math.min(1, 92 / state.width));
+      setTimeout(() => { if (activeRow === state) closeRow(); }, 830);
+    });
+  }, {threshold: .65});
+
   function prepareSwipeRow(actions) {
     const row = actions.closest('tr');
     const cell = row?.querySelector('[data-swipe-handle]');
@@ -604,9 +641,10 @@
     handle.textContent = label.textContent;
     handle.setAttribute('aria-label', 'Actions for ' + handle.textContent);
     handle.setAttribute('aria-expanded', 'false');
-    handle.title = 'Swipe left or press Enter for actions';
+    handle.dataset.tip = 'Swipe left or press Enter for actions';
     if (label === cell) cell.replaceChildren(handle);
     else label.replaceWith(handle);
+    if (!hintShown && row === row.parentElement.firstElementChild) swipeHint.observe(row);
     let drag;
     handle.addEventListener('pointerdown', e => {
       if (!e.isPrimary || e.button !== 0) return;
@@ -648,10 +686,11 @@
     });
   }
   document.addEventListener('pointerdown', e => {
-    if (activeRow && !activeRow.handle.contains(e.target) && !activeRow.tray.contains(e.target)) closeRow();
+    if (activeRow && (activeRow.preview || (!activeRow.handle.contains(e.target) && !activeRow.tray.contains(e.target)))) closeRow();
   }, true);
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') closeRow(true);
+    if (activeRow?.preview) closeRow();
+    else if (e.key === 'Escape') closeRow(true);
   });
   document.addEventListener('focusin', e => {
     if (activeRow && !activeRow.handle.contains(e.target) && !activeRow.tray.contains(e.target)) closeRow();
@@ -749,6 +788,92 @@
   ].join(',');
   document.querySelectorAll(deckSelector).forEach(prepareDeck);
 
+  // Float real labels, keeping native input focus, autofill and form reset behavior.
+  let fieldId = 0;
+  function floatingField(field) {
+    if (field.matches(searchFields) || field.matches(':disabled,[readonly]')) return;
+    const label = field.previousElementSibling;
+    if (!label?.matches('label.label, .landing-download-field > label')) return;
+    if (!field.id) field.id = 'rmcti-field-' + (++fieldId);
+    if (!label.htmlFor) label.htmlFor = field.id;
+    if (!field.placeholder) field.placeholder = ' ';
+    label.classList.add('motion-field-label');
+  }
+
+  const tipSelector = '[data-tip],button[title],a[title],[data-menu],[data-week-prev],[data-week-next],[data-theme]:is(button),.motion-search-trigger,[data-close]';
+  const tip = document.createElement('div');
+  tip.className = 'motion-tooltip';
+  tip.role = 'tooltip';
+  tip.id = 'rmcti-control-tip';
+  let tipOwner, tipTimer;
+  function hideTip() {
+    clearTimeout(tipTimer);
+    if (!tipOwner) return;
+    if (tipOwner.getAttribute('aria-describedby') === tip.id) tipOwner.removeAttribute('aria-describedby');
+    tipOwner = null;
+    tip.remove();
+  }
+  function showTip(event) {
+    if (event.pointerType === 'touch' || event.buttons) return;
+    const el = event.target.closest(tipSelector);
+    if (!el || el === tipOwner) return;
+    hideTip();
+    const message = el.title || el.dataset.tip ||
+      (el.matches('[data-menu]') ? 'Open navigation menu' :
+       el.matches('[data-week-prev]') ? 'Previous week' :
+       el.matches('[data-week-next]') ? 'Next week' :
+       el.matches('[data-theme]') ? 'Switch colour theme' :
+       el.matches('[data-close]') ? 'Close dialog' : el.getAttribute('aria-label'));
+    if (!message) return;
+    if (el.title) {
+      el.dataset.tip = el.title;
+      el.removeAttribute('title');
+    }
+    tipOwner = el;
+    tipTimer = setTimeout(() => {
+      if (!el.isConnected || !el.getClientRects().length) return hideTip();
+      tip.textContent = message;
+      if (!el.hasAttribute('aria-describedby')) el.setAttribute('aria-describedby',tip.id);
+      document.body.append(tip);
+      const rect = el.getBoundingClientRect(), {width,height} = tip.getBoundingClientRect();
+      const below = rect.top < height + 16 && innerHeight - rect.bottom > rect.top;
+      tip.style.left = Math.max(8, Math.min(innerWidth-width-8, rect.left+(rect.width-width)/2)) + 'px';
+      tip.style.top = Math.max(8, Math.min(innerHeight-height-8, below ? rect.bottom+8 : rect.top-height-8)) + 'px';
+      tip.style.setProperty('--tip-offset', below ? '-5px' : '5px');
+    }, 380);
+  }
+  document.addEventListener('pointerover',showTip);
+  document.addEventListener('focusin',event=>{ if(event.target.matches(':focus-visible')) showTip(event); });
+  document.addEventListener('pointerout',event=>{ if(tipOwner && !tipOwner.contains(event.relatedTarget)) hideTip(); });
+  document.addEventListener('keydown',event=>{ if(event.key==='Escape') hideTip(); });
+  for(const type of ['pointerdown','focusout','scroll','dragstart','resize','pagehide']) window.addEventListener(type,hideTip,true);
+
+  // Give scrollable lists a small spring at their bounds without trapping scrolling.
+  const edges = new WeakMap();
+  document.addEventListener('scroll', event => {
+    if (reduceMotion.matches || activeRow) return;
+    const page = event.target === document;
+    const box = page ? document.scrollingElement : event.target;
+    const list = page ? document.querySelector('.content') : box;
+    if (!list || (!page && !list.matches('.table,.modalbody,.modal,.side,.global-search-results,.dashboard-list,.today-class-list,[role="listbox"],[data-schedule-calendar-body],.grid,ul'))) return;
+    const end = box.scrollHeight - box.clientHeight;
+    if (end < 8) return;
+    const previous = edges.get(box);
+    const edge = box.scrollTop >= end - 1 ? -1 : box.scrollTop <= 0 ? 1 : 0;
+    edges.set(box,edge);
+    if (!edge || previous === edge || (edge === 1 && previous === undefined)) return;
+    const target = page ? list : list.querySelector(':scope > :is(table,.nav,.schedule-week-grid)') || list;
+    target.animate([{translate:'0 0'}, {translate:`0 ${edge*7}px`,offset:.32},
+      {translate:`0 ${-edge*2}px`,offset:.7},{translate:'0 0'}], {duration:370,easing:'ease-out'});
+  }, {capture:true,passive:true});
+
+  const chartObserver = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      chartObserver.unobserve(entry.target);
+      entry.target.classList.add('chart-visible');
+    }
+  });
   function scan(root) {
     if (!(root instanceof Element) || root.localName === 'rmcti-number') return;
     const find = (selector, action) => {
@@ -760,6 +885,8 @@
       if (button.childNodes.length && !button.matches('.motion-search-trigger')) buttonLabel(button);
     });
     find(counters, queueNumber);
+    find('input:is(:not([type]),[type="text"],[type="number"],[type="tel"],[type="email"],[type="password"],[type="url"]),textarea',floatingField);
+    find('.analytics-bar-row, .day-chart',node=>chartObserver.observe(node));
     find('tbody[data-body] > tr > td[data-swipe-actions]', prepareSwipeRow);
     find(searchFields, prepareSearch);
     find(dateFields, field => field.classList.add('motion-date-field'));
@@ -801,6 +928,10 @@
       for (const removed of record.removedNodes) {
         if (removed.nodeType !== Node.ELEMENT_NODE) continue;
         visibleNumbers.unobserve(removed);
+        if (tipOwner && removed.contains(tipOwner)) hideTip();
+        if (!hintShown) removed.querySelectorAll('.swipe-row').forEach(row=>swipeHint.unobserve(row));
+        chartObserver.unobserve(removed);
+        removed.querySelectorAll('.analytics-bar-row,.day-chart').forEach(row=>chartObserver.unobserve(row));
         removed.querySelectorAll(counters).forEach(el => visibleNumbers.unobserve(el));
       }
       record.addedNodes.forEach(scan);
@@ -831,7 +962,7 @@
   }, true);
   window.addEventListener('resize', () => document.querySelectorAll('[role="tablist"]').forEach(glideTab), {passive: true});
 
-  window.RMCTIMotion = {openFrom, prepareHold, withButtonProgress, toast, collapse};
+  window.RMCTIMotion = {openFrom, prepareHold, withButtonProgress, toast, collapse, saved};
   scan(document.body);
   mutations.observe(document.body, {subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'aria-selected']});
 })();

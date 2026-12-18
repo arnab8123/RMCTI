@@ -1,4 +1,194 @@
 /* Shared RMCTI controls. Native controls remain the form and keyboard entry points. */
+@view-transition { navigation: auto; }
+@keyframes rmcti-enter { from { opacity: 0; transform: translateY(10px); } }
+@keyframes rmcti-exit { to { opacity: 0; transform: translateY(-6px); } }
+@media (prefers-reduced-motion: no-preference) {
+    html:not(.theme-wipe)::view-transition-old(root) { animation: rmcti-exit .16s ease-in both; }
+    html:not(.theme-wipe)::view-transition-new(root) { animation: rmcti-enter .29s cubic-bezier(.2,.75,.3,1) both; }
+    @supports not (selector(::view-transition-new(root))) {
+        .main > .content, .login-layout, .horizontal-main { animation: rmcti-enter .28s ease-out; }
+    }
+}
+.side .nav { position: relative; }
+.nav-glider {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 4px;
+    border-radius: 4px;
+    background: #ffca75;
+    pointer-events: none;
+    z-index: 1;
+    transition: transform .32s cubic-bezier(.2,.78,.19,1), height .22s;
+}
+.motion-field-label, .login-form .login-label {
+    position: relative;
+    z-index: 1;
+    width: fit-content;
+    max-width: calc(100% - 26px);
+    transform-origin: left center;
+    transition: transform .23s cubic-bezier(.2,.75,.25,1), color .22s;
+    cursor: text;
+}
+.motion-field-label:has(+ :placeholder-shown:not(:focus)),
+.login-label:has(+ .login-input-wrap > :placeholder-shown:not(:focus)) {
+    transform: translate(13px,calc(50% + 27px));
+    color: var(--muted,#89785f);
+    font-weight: 500;
+    pointer-events: none;
+}
+.login-form .login-label:has(+ .login-input-wrap > :placeholder-shown:not(:focus)) {
+    transform: translate(16px,calc(50% + 35px)) scale(1.1);
+}
+.motion-field-label + :not(:focus)::placeholder, .login-form .login-input::placeholder { opacity: 0; }
+.motion-field-label:has(+ :focus), .login-label:has(+ .login-input-wrap :focus) { color: var(--primary); }
+#enquiryForm .motion-field-label { display:block; margin:0 0 6px; font-size:13px; }
+#enquiryForm .motion-field-label:has(+ :placeholder-shown:not(:focus)) { transform:translate(15px,calc(50% + 31px)) scale(1.1); }
+#enquiryForm .motion-field-label + :is(input,textarea)::placeholder { opacity:0; }
+.motion-tooltip {
+    position: fixed;
+    z-index: 2147483646;
+    max-width: min(285px,calc(100vw - 16px));
+    padding: 8px 12px;
+    box-sizing: border-box;
+    border-radius: 9px;
+    font: 500 13px/1.4 system-ui,sans-serif;
+    color: #fff;
+    background: #27211d;
+    box-shadow: 0 4px 14px #12090629;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+    animation: tip-in .18s ease-out;
+}
+html[data-theme=dark] .motion-tooltip { background: #fff4df; color: #291b0c; }
+@keyframes tip-in { from { opacity:0; transform:translateY(var(--tip-offset)) scale(.96); } }
+body button.btn.motion-saved:disabled {
+    position: relative;
+    background: #147441;
+    border-color: transparent;
+    opacity: 1;
+    color: transparent;
+    box-shadow:none;
+    animation: saved-pill .72s ease both;
+}
+.motion-saved > * { opacity: 0; }
+.motion-saved::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 15px;
+    height: 8px;
+    border: solid white;
+    border-width: 0 0 3px 3px;
+    transform: translateY(-2px) rotate(-45deg);
+    animation: saved-mark .35s ease-out both;
+}
+@keyframes saved-pill {
+    0%,100% { clip-path:inset(0 round 10px); }
+    26%,82% { clip-path:inset(0 calc(50% - 20px) round 22px); }
+}
+@keyframes saved-mark { from { clip-path:inset(0 100% 0 0); } to { clip-path:inset(0); } }
+.day-chart { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:10px 0 16px; font-size:12px; color:var(--muted); }
+.day-chart b { color:var(--text); }
+.day-track { height:6px; border-radius:5px; background:var(--muted-surface); margin-top:6px; }
+.day-track i { display:block; height:100%; border-radius:inherit; background:var(--primary); }
+.day-chart > :nth-child(2) i { background:#ce8d30; animation-delay:70ms; }
+.day-chart > :nth-child(3) i { background:#39887b; animation-delay:140ms; }
+@media (prefers-reduced-motion: no-preference) {
+    .analytics-bar-row:not(.chart-visible) i,.day-chart:not(.chart-visible) i { transform:scaleX(0); }
+    .analytics-bar-row.chart-visible .analytics-bar-track i,.day-chart.chart-visible i {
+        transform-origin:left;
+        animation: draw-bar .72s cubic-bezier(.2,.75,.19,1) both;
+        animation-delay:var(--bar-delay,0ms);
+    }
+    .analytics-bar-row:nth-child(3n+2),.day-chart > :nth-child(2) { --bar-delay:70ms; }
+    .analytics-bar-row:nth-child(3n),.day-chart > :nth-child(3) { --bar-delay:140ms; }
+}
+@keyframes draw-bar { from { transform:scaleX(0); } to { transform:scaleX(1); } }
+
+/* Each day shares the same hour tracks, even when one has concurrent classes. */
+.schedule-calendar-body { overflow:auto; max-height: min(74vh,850px); isolation:isolate; }
+.schedule-calendar-body[aria-busy] { opacity:.55; }
+.schedule-calendar-body .schedule-week-grid {
+    grid-template-columns: 72px repeat(7,minmax(140px,1fr));
+    grid-template-rows: auto repeat(var(--hours), minmax(94px,auto));
+    min-width:1052px;
+    overflow:visible;
+}
+.schedule-week-grid :is(.schedule-day-column,.time-axis) {
+    display:grid;
+    grid-row:1 / -1;
+    grid-template-rows:subgrid;
+    min-height:0;
+}
+.schedule-week-grid .time-axis {
+    position:sticky;
+    left:0;
+    z-index:3;
+    background:var(--muted-surface);
+    border-right:1px solid var(--border);
+    color:var(--muted);
+    font-size:12px;
+    font-weight:650;
+    font-variant-numeric:tabular-nums;
+}
+.time-axis > div:not(.schedule-day-head) { padding:15px 5px; text-align:center; border-bottom:1px solid var(--border); }
+.schedule-week-grid .schedule-day-head { align-items:center; display:flex; justify-content:space-between; padding:11px 9px; z-index:2; }
+.schedule-week-grid .schedule-day-head b { font-size:13px; }
+.schedule-week-grid .schedule-day-head small { font-size:11px; }
+.schedule-week-grid .today .schedule-day-head { background:var(--primary); color:var(--surface); }
+.schedule-week-grid .today .schedule-day-head small { color:inherit; }
+.schedule-week-grid .schedule-day-items { padding:5px; gap:6px; align-content:start; border-bottom:1px solid var(--border); }
+.schedule-week-grid .calendar-class-item {
+    display:grid;
+    grid-template-columns:minmax(0,1fr);
+    padding:8px;
+    gap:4px;
+    border-left:3px solid var(--primary);
+    translate:none;
+    user-select:none;
+}
+.calendar-class-item[draggable=true] { cursor:grab; }
+.calendar-class-item[draggable=true]:active { cursor:grabbing; }
+.calendar-grip { display:none; }
+@media (any-pointer:coarse) {
+    .calendar-class-item[draggable=true] { position:relative; -webkit-touch-callout:none; }
+    .calendar-class-item .calendar-grip {
+        display:grid;
+        place-items:center;
+        position:absolute;
+        right:0;
+        bottom:0;
+        width:36px;
+        height:34px;
+        font-size:20px;
+        touch-action:none;
+        color:var(--primary);
+    }
+}
+.calendar-class-item.moving { opacity:.55; }
+.schedule-day-column.drop-target { outline:2px solid var(--primary); background:color-mix(in srgb,var(--primary) 9%,var(--surface)); }
+.schedule-calendar-toolbar .left { display:flex; gap:8px; flex-wrap:wrap; }
+.schedule-calendar-toolbar .left .select { width:auto; max-width:100%; }
+.schedule-calendar-panel { scroll-margin-top:85px; }
+@media (max-width:600px) {
+    .schedule-calendar-body .schedule-week-grid { min-width:1038px; grid-template-columns:58px repeat(7,minmax(140px,1fr)); }
+    .schedule-calendar-body .time-axis { font-size:10px; }
+}
+.schedule-week-grid .calendar-class-time { font-size:11px; font-variant-numeric:tabular-nums; }
+.schedule-week-grid .calendar-class-copy :is(b,small) { display:block; white-space:normal; overflow-wrap:anywhere; font-size:12px; }
+.schedule-week-grid .calendar-class-copy small { font-size:11px; }
+.schedule-week-grid .calendar-class-item > .badge { font-size:9px; }
+html[data-theme=dark] .badge.completed { color:#d1ddf1; }
+html[data-theme=dark] .schedule-view-toggle .btn.active { color:var(--surface); }
+.schedule-week-grid .schedule-day-column { outline-offset:-2px; }
+.move-days { display:flex; flex-wrap:wrap; gap:4px; }
+.move-days .btn { margin:0; }
+@media (prefers-reduced-motion:reduce) {
+    ::view-transition-group(*),::view-transition-new(*),::view-transition-old(*),
+    .motion-tooltip,body button.btn.motion-saved:disabled,.motion-saved::after { animation:none; }
+    .nav-glider,.motion-field-label,.login-form .login-label { transition:none; }
+}
 :where(button, a.btn, a.btn-primary, a.btn-accent, a.hero-secondary, a[data-magnetic-button], input[type="submit"], .motion-search-control) {
     translate: var(--magnetic-x, none) var(--magnetic-y, );
 }

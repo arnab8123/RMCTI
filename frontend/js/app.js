@@ -49,7 +49,10 @@ function rmctiNavIconize() {
     const href = item.getAttribute('href') || '';
     if (!href || href.startsWith('#')) return;
     const current = location.pathname.split('/').pop() || 'dashboard';
-    item.classList.toggle('active', href.split('?')[0] === current);
+    const active = href.split('?')[0] === current;
+    item.classList.toggle('active', active);
+    if (active) item.setAttribute('aria-current','page');
+    else item.removeAttribute('aria-current');
   });
 }
 
@@ -76,12 +79,37 @@ function rmctiBindSidebar() {
   menu.setAttribute('aria-expanded', 'false');
   menu.setAttribute('aria-controls', side.id);
 
+  const nav = side.querySelector('.nav');
+  const current = nav?.querySelector('a.active');
+  const glider = document.createElement('span');
+  glider.className = 'nav-glider';
+  glider.setAttribute('aria-hidden','true');
+  nav?.append(glider);
+  const glide = link => {
+    glider.hidden = !link;
+    if (!link) return;
+    glider.style.height = (link.offsetHeight - 12) + 'px';
+    glider.style.transform = `translateY(${link.offsetTop + 6}px)`;
+  };
+  glide(current);
+  nav?.addEventListener('pointerover', e => {
+    const link = e.target.closest('a');
+    if (link) glide(link);
+  });
+  nav?.addEventListener('focusin', e => glide(e.target.closest('a') || current));
+  nav?.addEventListener('pointerleave', () => glide(current));
+  nav?.addEventListener('focusout', () => glide(current));
+  window.addEventListener('resize', () => glide(current));
+
   const setOpen = (open) => {
     side.classList.toggle('open', open);
     backdrop.classList.toggle('open', open);
     menu.setAttribute('aria-expanded', String(open));
     document.body.classList.toggle('sidebar-open', open);
-    if (open) window.RMCTIMotion?.openFrom(side, menu);
+    if (open) {
+      glide(current);
+      window.RMCTIMotion?.openFrom(side, menu);
+    }
   };
   const closePanel = () => setOpen(false);
 

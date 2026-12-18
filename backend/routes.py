@@ -707,7 +707,7 @@ def _resolve_class_schedules(classes, start_date, days, week_starts, overrides, 
             if ex.kind == "extra" and ex.schedule_date and start_date <= ex.schedule_date < end_date:
                 t = teachers.get(ex.teacher_id)
                 out.append({
-                    "date": ex.schedule_date.isoformat(), "allocation_id": None,
+                    "date": ex.schedule_date.isoformat(), "allocation_id": None, "extra_id": ex.id,
                     "teacher_id": t.id if t else None,
                     "teacher_code": t.teacher_id if t else None,
                     "teacher_name": t.name if t else None,
@@ -2014,7 +2014,7 @@ def create_schedule_exception():
         cid=int(b["class_id"]); c=Class.query.get(cid)
         if not c or c.status!="active":return err("Course not found",404)
         kind=str(b.get("kind","")).strip().lower()
-        if kind not in ("delete","extra","weekly_time"):return err("Invalid schedule action")
+        if kind not in ("delete","extra","weekly_time","move_extra"):return err("Invalid schedule action")
         today=today_ist()
         ws=date.fromisoformat(str(b["week_start"]))
         allocation_id=int(b["allocation_id"]) if b.get("allocation_id") else None
@@ -2023,6 +2023,22 @@ def create_schedule_exception():
         teacher_id=int(b["teacher_id"]) if b.get("teacher_id") else None
         start_time=pt(b["start_time"],True) if b.get("start_time") else None
         end_time=pt(b["end_time"],True) if b.get("end_time") else None
+
+        moving_extra=None
+        if kind=="move_extra":
+            if not b.get("extra_id") or not schedule_date or not target_date or _week_start(schedule_date)!=ws:
+                return err("Choose an extra class and a day in this week")
+            moving_extra=ScheduleException.query.filter_by(
+                id=int(b["extra_id"]),class_id=cid,kind="extra",week_start=ws,schedule_date=schedule_date
+            ).with_for_update().first()
+            if not moving_extra:
+                return err("This extra class has changed. Refresh the calendar.",409)
+            if Attendance.query.filter_by(class_id=cid,attendance_date=schedule_date,
+                    session_start_time=moving_extra.start_time,session_end_time=moving_extra.end_time).first():
+                return err("This extra class already has attendance and cannot be moved.",409)
+            teacher_id=moving_extra.teacher_id
+            schedule_date=target_date
+            kind="extra"
 
         tc=None
         if allocation_id:
@@ -2071,6 +2087,15 @@ def create_schedule_exception():
             conflict=_schedule_conflict(chosen_teacher,cid,chosen_day,start_time,end_time,
                                         exclude_id=allocation_id if kind in ("reschedule","weekly_time") else None)
             if conflict:return err("This teacher already has another class at the selected time")
+
+        if moving_extra:
+            moving_extra.schedule_date=schedule_date
+            moving_extra.start_time=start_time
+            moving_extra.end_time=end_time
+            audit(current_user().id,"schedule_change","schedule_exception",moving_extra.id,
+                  f"Moved extra class for {c.class_name} to {schedule_date} at {start_time}")
+            db.session.commit()
+            return ok({"id":moving_extra.id,"kind":"extra"},"Extra class moved")
 
         if kind=="reschedule":
             # Move one occurrence only; this works across week/month boundaries.
