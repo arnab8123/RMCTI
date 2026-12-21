@@ -242,10 +242,16 @@ CREATE TABLE IF NOT EXISTS complaints (
 
 CREATE TABLE IF NOT EXISTS official_documents (
  registration_number VARCHAR(80) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
- document_type ENUM('result','registration_certificate','admit_card') NOT NULL,
+ document_type ENUM('result','registration_certificate','admit_card','certificate') NOT NULL,
+ course_id BIGINT NOT NULL DEFAULT 0,
+ course_name VARCHAR(255) NULL,
  mime_type VARCHAR(50) NOT NULL,
- payload MEDIUMBLOB NOT NULL,
- PRIMARY KEY(registration_number,document_type)
+ payload MEDIUMBLOB NULL,
+ storage_key VARCHAR(1000) NULL,
+ original_filename VARCHAR(255) NULL,
+ file_size INT NULL,
+ uploaded_at DATETIME NULL,
+ PRIMARY KEY(registration_number,document_type,course_id)
 ) ENGINE=InnoDB;
 
 -- Performance indexes (included for fresh installations).

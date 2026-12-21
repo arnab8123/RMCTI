@@ -137,7 +137,7 @@ header.fixed .landing-official [data-official-toggle]::after {
     font-weight: 650;
 }
 
-.landing-download-field input {
+.landing-download-field input, .landing-download-field select {
     width: 100%;
     min-width: 0;
     min-height: 2.75rem;

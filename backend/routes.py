@@ -1,7 +1,7 @@
 from flask import Blueprint,request,current_app,g
 from flask_jwt_extended import create_access_token,jwt_required,get_jwt,get_jwt_identity,set_access_cookies,unset_jwt_cookies
 from sqlalchemy import and_, case, or_, func, select, true
-from sqlalchemy.orm import joinedload, load_only
+from sqlalchemy.orm import defer, joinedload, load_only
 from sqlalchemy.exc import IntegrityError
 from datetime import date,datetime,timedelta,time,timezone
 from decimal import Decimal
@@ -33,16 +33,8 @@ api.register_blueprint(official_documents)
 @roles("admin", "teacher", "student")
 def uploaded_photo(filename):
     """Serve profile images only to signed-in portal users."""
-    asset = PhotoAsset.query.filter_by(id=filename).first()
+    asset = PhotoAsset.query.options(defer(PhotoAsset.data)).filter_by(id=filename).first()
     if not asset:
-        # Legacy local uploads are still supported, but only behind the same
-        # authenticated endpoint. send_from_directory constrains traversal.
-        legacy_dir=os.path.join(os.path.dirname(__file__),"uploads","photos")
-        if os.path.isfile(os.path.join(legacy_dir,os.path.basename(filename))):
-            response=send_from_directory(legacy_dir,os.path.basename(filename),conditional=True)
-            response.headers["Cache-Control"]="private, max-age=3600"
-            response.headers["Vary"]="Cookie"
-            return response
         return err("Photo not found", 404)
     mime = asset.mime_type if asset.mime_type in {"image/jpeg", "image/png", "image/webp"} else "application/octet-stream"
     try:
@@ -59,8 +51,8 @@ def _request_limit(rule, scope=None):
 
 
 def _stored_photo_bytes(asset):
-    if asset.cloudinary_resource_type != "r2" or not asset.storage_key:
-        return asset.data
+    if not asset.storage_key:
+        raise RuntimeError("Photo requires migration to R2")
     client, bucket = _r2_client()
     body = client.get_object(Bucket=bucket, Key=asset.storage_key)["Body"]
     try:
@@ -382,17 +374,6 @@ def upload_photo():
         db.session.rollback()
         current_app.logger.exception("Cloudflare R2 photo upload failed: %s", exc)
         return err("Photo storage is not configured or the Cloudflare R2 upload failed. Check R2 environment variables.",500)
-
-    # Local-development fallback. Set PHOTO_STORAGE=mysql only if Cloudinary
-    # is intentionally unavailable for a local test.
-    asset=PhotoAsset(id=name,mime_type=("image/jpeg" if ext == "jpg" else "image/webp"),data=data)
-    try:
-        db.session.add(asset)
-        db.session.commit()
-    except Exception:
-        db.session.rollback()
-        return err("Could not save photo. Please try again.",500)
-    return ok({"photo":f"/api/uploads/photos/{name}"},"Photo uploaded",201)
 
 def subject_obj(id):
     return Subject.query.get(id)
@@ -1005,33 +986,18 @@ def delete_attachment(id):
 @api.get("/attachments/<int:id>/download")
 @roles("admin","teacher","student")
 def download_attachment(id):
-    row=NoticeAttachment.query.get(id)
+    row=db.session.get(NoticeAttachment, id, options=[defer(NoticeAttachment.data)])
     if not row:return err("Attachment not found",404)
     if not _attachment_visible_to_current_user(row):
         return err("You do not have access to this file",403)
-    if row.cloudinary_resource_type == "r2" and row.cloudinary_public_id:
+    if row.storage_key:
         try:
-            payload = read_r2(row.cloudinary_public_id, 15 * 1024 * 1024)
+            payload = read_r2(row.storage_key, 15 * 1024 * 1024)
             if len(payload)>15*1024*1024:return err("Stored file exceeds the download limit",413)
             return send_file(io.BytesIO(payload),mimetype=row.mime_type or "application/octet-stream",as_attachment=True,download_name=row.original_filename,max_age=60)
         except Exception:
             current_app.logger.exception("Could not retrieve R2 notice attachment %s", id); return err("Could not retrieve this file from Cloudflare R2.",502)
-    if row.cloudinary_url:
-        try:
-            import urllib.request
-            req = urllib.request.Request(row.cloudinary_url, headers={"User-Agent": "RMCTI-file-proxy/1.0"})
-            with urllib.request.urlopen(req, timeout=20) as remote:
-                payload = remote.read(15 * 1024 * 1024 + 1)
-            if len(payload) > 15 * 1024 * 1024:
-                return err("Stored file exceeds the download limit", 413)
-            return send_file(io.BytesIO(payload), mimetype=row.mime_type or "application/octet-stream",
-                             as_attachment=True, download_name=row.original_filename, max_age=60)
-        except Exception:
-            current_app.logger.exception("Could not proxy notice attachment %s", id)
-            return err("Could not retrieve this file from storage. Please contact the administrator.", 502)
-    if row.data:
-        return send_file(io.BytesIO(bytes(row.data)),mimetype=row.mime_type,as_attachment=True,download_name=row.original_filename,max_age=300)
-    return err("Attachment storage is unavailable",410)
+    return err("Attachment requires migration to Cloudflare R2.", 410)
 
 @api.get("/subjects")
 @roles("admin","teacher","student")
@@ -3460,10 +3426,13 @@ def pay_fee():
 @roles("admin")
 def receipts():
     q = request.args.get("q", "").strip().lower()
+    student_code = request.args.get("student_id", "").strip()
     query = (db.session.query(Receipt, FeePayment, Student.name, Student.student_id)
         .select_from(Receipt)
         .join(FeePayment, FeePayment.id == Receipt.fee_payment_id)
         .join(Student, Student.id == FeePayment.student_id))
+    if student_code:
+        query = query.filter(Student.student_id == student_code)
     if q:
         query = query.filter(or_(Receipt.receipt_number.icontains(q, autoescape=True),
                                  Student.student_id.icontains(q, autoescape=True),
@@ -3537,13 +3506,9 @@ def _student_document_photo(student):
     if not filename or secure_filename(filename) != filename:
         return None
     try:
-        asset = db.session.get(PhotoAsset, filename)
+        asset = db.session.get(PhotoAsset, filename, options=[defer(PhotoAsset.data)])
         if asset:
             return _stored_photo_bytes(asset)
-        legacy = os.path.join(os.path.dirname(__file__), "uploads", "photos", filename)
-        if os.path.isfile(legacy):
-            with open(legacy, "rb") as photo:
-                return photo.read()
     except Exception:
         current_app.logger.warning("Could not load student photo for ID download", exc_info=True)
     return None
@@ -4055,7 +4020,7 @@ def delete_classwork_attachment(id):
 @api.get("/classwork/attachments/<int:id>/download")
 @roles("admin","teacher","student")
 def download_classwork_attachment(id):
-    a=ClassworkAttachment.query.get(id)
+    a=db.session.get(ClassworkAttachment, id, options=[defer(ClassworkAttachment.data)])
     if not a:return err("Attachment not found",404)
     w=Classwork.query.get(a.classwork_id)
     if not w:return err("Classwork not found",404)
@@ -4066,29 +4031,14 @@ def download_classwork_attachment(id):
     else:
         s=student_for_user();allowed=bool(StudentClass.query.filter_by(student_id=s.id,class_id=w.class_id,status="active").first())
     if not allowed:return err("You do not have access to this file",403)
-    if a.cloudinary_resource_type == "r2" and a.cloudinary_public_id:
+    if a.storage_key:
         try:
-            payload = read_r2(a.cloudinary_public_id, 15 * 1024 * 1024)
+            payload = read_r2(a.storage_key, 15 * 1024 * 1024)
             if len(payload)>15*1024*1024:return err("Stored file exceeds the download limit",413)
             return send_file(io.BytesIO(payload),mimetype=a.mime_type or "application/octet-stream",as_attachment=True,download_name=a.original_filename,max_age=60)
         except Exception:
             current_app.logger.exception("Could not retrieve R2 classwork attachment %s", id); return err("Could not retrieve this file from Cloudflare R2.",502)
-    if a.cloudinary_url:
-        try:
-            import urllib.request
-            req = urllib.request.Request(a.cloudinary_url, headers={"User-Agent": "RMCTI-file-proxy/1.0"})
-            with urllib.request.urlopen(req, timeout=20) as remote:
-                payload = remote.read(15 * 1024 * 1024 + 1)
-            if len(payload) > 15 * 1024 * 1024:
-                return err("Stored file exceeds the download limit", 413)
-            return send_file(io.BytesIO(payload), mimetype=a.mime_type or "application/octet-stream",
-                             as_attachment=True, download_name=a.original_filename, max_age=60)
-        except Exception:
-            current_app.logger.exception("Could not proxy classwork attachment %s", id)
-            return err("Could not retrieve this file from storage. Please contact the administrator.", 502)
-    if a.data:
-        return send_file(io.BytesIO(bytes(a.data)),mimetype=a.mime_type,as_attachment=True,download_name=a.original_filename,max_age=300)
-    return err("Attachment storage is unavailable",410)
+    return err("Attachment requires migration to Cloudflare R2.", 410)
 
 @api.delete("/classwork/<int:id>")
 @roles("teacher")

@@ -10,7 +10,14 @@
   <link rel="apple-touch-icon" href="/favicon-192.png?v=20261029">
   <link rel="stylesheet" href="../css/variables.css?v=20261104">
   <link rel="stylesheet" href="../css/global.css?v=ux-20261217-3">
-<link rel="stylesheet" href="../css/interactions.css?v=ux-20261217-3"><script defer src="../js/interactions.js?v=ux-20261217-3"></script></head>
+<link rel="stylesheet" href="../css/interactions.css?v=ux-20261217-3"><script defer src="../js/interactions.js?v=student-combobox-1"></script>
+  <style>
+    .official-bulk-controls{display:grid;grid-template-columns:repeat(2,118px);gap:6px;align-self:center;align-items:center}
+    .official-bulk-controls :is(label,button){display:flex;align-items:center;justify-content:center;gap:5px;height:34px;min-height:34px;margin:0;padding:5px 8px;border-radius:8px;font-size:12px;font-weight:700;white-space:nowrap;line-height:1.2}
+    .official-bulk-controls label{border:1px solid var(--border);background:var(--surface);cursor:pointer}
+    @media(max-width:400px){.official-bulk-controls{grid-template-columns:repeat(2,minmax(0,118px));max-width:100%}.official-bulk-controls :is(label,button){white-space:normal}}
+  </style>
+<link rel="stylesheet" href="../css/student-picker.css?v=2"><script src="../js/student-picker.js?v=2"></script></head>
 <body data-role="admin">
   <div class="app">
     <aside class="side">
@@ -52,7 +59,7 @@
       </header>
       <section class="content">
         <h1>Upload Official Document</h1>
-        <p class="muted">Students can download this document from the landing page using their registration number.</p>
+        <p class="muted">Students can download documents from the landing page using their student ID.</p>
         <div class="card pad">
           <form class="form" id="official-document-form" method="post" enctype="multipart/form-data">
             <div>
@@ -62,16 +69,21 @@
                 <option value="result">Result</option>
                 <option value="registration_certificate">Registration Certificate</option>
                 <option value="admit_card">Admit Card</option>
+                <option value="certificate">Certificate</option>
               </select>
             </div>
             <div>
-              <label class="label" for="registration-number">Registration number</label>
-              <input class="input" id="registration-number" name="registration_number" autocomplete="off" spellcheck="false" maxlength="80" required>
+              <label class="label" for="document-student">Student</label>
+              <select id="document-student" class="select" name="student_id" required><option value="">Loading students…</option></select>
             </div>
-            <div class="full">
+            <div>
               <label class="label" for="document-file">File</label>
               <input class="input" id="document-file" type="file" name="file" accept=".pdf,.jpg,.jpeg,.png" aria-describedby="document-file-help" required>
-              <small class="muted" id="document-file-help">Upload a PDF, JPG, or PNG up to 10 MB. Uploading the same document type for this registration number replaces the existing file.</small>
+              <small class="muted" id="document-file-help">PDF, JPG, or PNG up to 10 MB. The same student, course and document type replaces the existing file.</small>
+            </div>
+            <div>
+              <label class="label" for="document-course">Course</label>
+              <select class="select" id="document-course" name="course_id" required><option value="">Select a student first</option></select>
             </div>
             <div class="full">
               <button class="btn primary" type="submit">Upload Document</button>
@@ -82,7 +94,7 @@
         <section class="card pad" style="margin-top: 16px" aria-labelledby="official-document-list-title">
           <div class="right" style="justify-content: space-between; flex-wrap: wrap">
             <h2 id="official-document-list-title">Uploaded Documents</h2>
-            <div class="right">
+            <div class="official-bulk-controls">
               <label><input type="checkbox" id="official-document-select-all" disabled> Select all</label>
               <button class="btn danger" type="button" id="official-document-delete-selected" data-hold-confirm disabled>Delete selected</button>
             </div>
@@ -90,8 +102,8 @@
           <p id="official-document-list-status" role="status" aria-live="polite"></p>
           <div class="table">
             <table>
-              <thead><tr><th scope="col">Select</th><th scope="col">Registration number</th><th scope="col">Type</th><th scope="col">File</th><th scope="col">Uploaded</th><th scope="col">Action</th></tr></thead>
-              <tbody id="official-document-list"><tr><td colspan="6" class="loading">Loading documents…</td></tr></tbody>
+              <thead><tr><th scope="col">Select</th><th scope="col">Student ID</th><th scope="col">Course</th><th scope="col">Type</th><th scope="col">File</th><th scope="col">Uploaded</th><th scope="col">Action</th></tr></thead>
+              <tbody id="official-document-list"><tr><td colspan="7" class="loading">Loading documents…</td></tr></tbody>
             </table>
           </div>
         </section>
@@ -103,6 +115,6 @@
   <script src="../js/utils.js?v=motion-20261217"></script>
   <script src="../js/auth.js?v=clean-urls-1"></script>
   <script src="../js/app.js?v=ux-20261217-3"></script>
-  <script src="../js/official-documents.js?v=motion-20261217"></script>
+  <script src="../js/official-documents.js?v=course-docs-4"></script>
 </body>
 </html>

@@ -1,6 +1,7 @@
 """Idempotent database bootstrap/migration for RMCTI.
 Run from the project root: python scripts/migrate.py
 """
+import os
 import sys
 from pathlib import Path
 from sqlalchemy import inspect, text
@@ -385,6 +386,10 @@ def ensure_official_document_storage():
             db.session.execute(text(f"ALTER TABLE official_documents ADD COLUMN {name} {definition}"))
     if not columns["payload"]["nullable"]:
         db.session.execute(text("ALTER TABLE official_documents MODIFY COLUMN payload MEDIUMBLOB NULL"))
+    if "course_id" not in columns:
+        db.session.execute(text("ALTER TABLE official_documents ADD COLUMN course_id BIGINT NOT NULL DEFAULT 0, ADD COLUMN course_name VARCHAR(255) NULL, DROP PRIMARY KEY, ADD PRIMARY KEY (registration_number, document_type, course_id)"))
+    if "certificate" not in getattr(columns["document_type"]["type"], "enums", []):
+        db.session.execute(text("ALTER TABLE official_documents MODIFY COLUMN document_type ENUM('result','registration_certificate','admit_card','certificate') NOT NULL"))
 
 
 with app.app_context():
@@ -407,3 +412,10 @@ with app.app_context():
     ensure_performance_indexes()
     db.session.commit()
     print("RMCTI database schema is ready. Schedule controls, Aadhaar fields, targeted attachments, attendance marker, and performance indexes are ready. Existing data is preserved.")
+
+# During Render builds, finish the verified legacy-file transfer before the
+# new release starts serving downloads exclusively from R2.
+if os.getenv("RENDER"):
+    from scripts.migrate_uploads_to_r2 import main as migrate_uploads
+    if migrate_uploads(["--apply", "--all"]):
+        raise SystemExit("R2 file migration was incomplete; check storage configuration and retry the deploy.")

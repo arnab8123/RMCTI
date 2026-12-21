@@ -260,7 +260,7 @@
   }
 
   function prepareSearch(input) {
-    if (input.dataset.motionSearch !== undefined) return;
+    if (input.dataset.motionSearch !== undefined || input.getAttribute('role') === 'combobox') return;
     input.dataset.motionSearch = '';
     const existing = input.closest('.global-search-wrap');
     const shell = existing || document.createElement('div');

@@ -570,8 +570,41 @@ const Page = (() => {
         <div class="class-admin-head"><div><h3>${U.esc(c.class_name)}</h3><div class="muted">${U.esc(c.batch)} · ${U.esc(c.subject)}</div></div><span class="badge ${c.is_ongoing?'success':'active'}">${c.is_ongoing?'ONGOING NOW':'Active'}</span></div>
         <div class="class-admin-meta"><span><b>${U.esc(c.student_count)}</b> / ${U.esc(c.max_students)} Students</span><span>${U.esc(c.room||'Room not set')}</span></div>
         <div class="class-admin-schedule">${(c.allocations||[]).map(a=>`<div><b>${U.esc(a.teacher_name||'Unassigned')}</b><span>${U.esc(a.day)} · ${U.esc(a.start_time)}–${U.esc(a.end_time)}${a.room?` · ${U.esc(a.room)}`:''}</span></div>`).join('')||'<span class="muted">No teacher allocation yet.</span>'}</div>
-        <div class="right" style="justify-content:flex-end;margin-top:14px"><button class="btn secondary small" data-class-attendance="${c.id}">See Attendance</button><button class="btn warning small" data-class-edit-attendance="${c.id}">Change Attendance</button><button class="btn secondary small" data-class-students="${c.id}">View Students</button><button class="btn warning small" data-reschedule-class="${c.id}">Manage Schedule</button><button class="btn danger small" data-class-deactivate="${c.id}">Delete Class</button></div>
+        <div class="right" style="justify-content:flex-end;margin-top:14px"><button class="btn secondary small" data-class-attendance="${c.id}">See Attendance</button><button class="btn warning small" data-class-edit-attendance="${c.id}">Change Attendance</button><button class="btn secondary small" data-class-students="${c.id}">View Students</button><button class="btn success small" data-class-add-student="${c.id}" ${Number(c.student_count)>=Number(c.max_students)?'disabled title="Course capacity reached"':''}>＋ Add Student</button><button class="btn warning small" data-reschedule-class="${c.id}">Manage Schedule</button><button class="btn danger small" data-class-deactivate="${c.id}">Delete Class</button></div>
       </article>`).join('')||'<div class="empty">No active courses found.</div>');
+    };
+
+    const openAddStudent=async(classId)=>{
+      try {
+        const course=await Api.get(`/classes/${classId}`);
+        if(Number(course.student_count)>=Number(course.max_students)) return U.toast('Course capacity reached','error');
+        const enrolled=new Set((course.students||[]).map(student=>String(student.id)));
+        const modal=U.modal(`Add Student · ${course.class_name}`, `<form class="form" data-add-course-student>
+          <div class="full muted">${U.esc(course.batch)} · ${U.esc(course.subject)} · ${U.esc(course.student_count)} / ${U.esc(course.max_students)} students</div>
+          <div class="full"><label class="label" for="add-course-student-select">Student</label><select class="select" id="add-course-student-select" name="student_id" required><option value="">Loading students…</option></select></div>
+          <div class="full right" style="justify-content:flex-end"><button type="button" class="btn secondary" data-close>Cancel</button><button class="btn success" type="submit" disabled>Add Student</button></div>
+        </form>`);
+        const form=modal.querySelector('[data-add-course-student]'), select=form.elements.student_id, button=form.querySelector('button[type=submit]');
+        const picker=StudentPicker.attach(select);
+        picker.input.disabled=true;
+        select.addEventListener('change',()=>{button.disabled=!select.value;});
+        form.addEventListener('submit',async event=>{
+          event.preventDefault();
+          if(!select.value || button.disabled)return;
+          button.disabled=true;
+          try {
+            await Api.post('/student-classes',{student_id:Number(select.value),class_id:Number(classId)});
+          } catch(error) { U.toast(error.message||'Could not add student','error'); button.disabled=false; return; }
+          await saved(button);
+          modal.remove();
+          U.toast('Student added to course');
+          await load();
+        });
+        const students=await Api.get('/students',{select:'1',status:'active',limit:500});
+        if(!modal.isConnected)return;
+        picker.setOptions(students.filter(student=>!enrolled.has(String(student.id))).map(student=>({value:student.id,label:`${student.name} (${student.student_id})`})));
+        picker.input.disabled=false;
+      } catch(error) { U.toast(error.message||'Could not open student selection','error'); }
     };
 
     const openAttendanceHistory=async(classId, editable=false)=>{
@@ -844,6 +877,8 @@ const Page = (() => {
 
     wrap?.addEventListener('click',async e=>{
       const attendance=e.target.closest('[data-class-attendance]')?.dataset.classAttendance, editAttendance=e.target.closest('[data-class-edit-attendance]')?.dataset.classEditAttendance, view=e.target.dataset.classStudents, del=e.target.dataset.classDeactivate, reschedule=e.target.dataset.rescheduleClass;
+      const addStudent=e.target.closest('[data-class-add-student]')?.dataset.classAddStudent;
+      if(addStudent)return openAddStudent(addStudent);
       if(attendance)return openAttendanceHistory(attendance, false);
       if(editAttendance)return openAttendanceHistory(editAttendance, true);
       if(reschedule)return openReschedule(reschedule);
@@ -902,7 +937,17 @@ const Page = (() => {
     generator?.addEventListener('click',()=>{ if(passwordInput){ passwordInput.value=makePassword(); passwordInput.focus(); } });
     if(kind==='student'){
       const classes=await Api.get('/classes',{status:'active'});
-      fill(q('[data-class-list]'),classes.map((c)=>`<label class="card pad"><input type="checkbox" name="class_ids" value="${c.id}"> ${U.esc(c.class_name)} · ${U.esc(c.batch)} · ${U.esc(c.subject)}${c.course_type==='free'?' · FREE':' · PAID'}</label>`).join('')||'<div class="empty">Create a course first.</div>');
+      const picker=q('[data-class-list]');
+      fill(picker,`<button type="button" class="select registration-course-toggle" aria-expanded="false" aria-controls="registration-course-options"><span data-course-caption>Select courses</span><span aria-hidden="true">⌄</span></button>
+        <div class="registration-course-options" id="registration-course-options" hidden>${classes.map(c=>`<label><input type="checkbox" name="class_ids" value="${c.id}"><span>${U.esc(c.class_name)} · ${U.esc(c.batch)} · ${U.esc(c.subject)}${c.course_type==='free'?' · FREE':' · PAID'}</span></label>`).join('')||'<div class="empty">Create a course first.</div>'}</div>`);
+      const toggle=picker.querySelector('button'), options=picker.querySelector('[id="registration-course-options"]');
+      const close=()=>{options.hidden=true;toggle.setAttribute('aria-expanded','false');};
+      const updateCaption=()=>{const count=options.querySelectorAll('input:checked').length;picker.querySelector('[data-course-caption]').textContent=count===0?'Select courses':`${count} course${count===1?'':'s'} selected`;};
+      toggle.addEventListener('click',()=>{if(!options.hidden){close();return;}options.hidden=false;toggle.setAttribute('aria-expanded','true');window.RMCTIMotion?.openFrom(options,toggle);});
+      options.addEventListener('change',updateCaption);
+      document.addEventListener('click',event=>{if(!picker.contains(event.target))close();});
+      picker.addEventListener('keydown',event=>{if(event.key==='Escape'){close();toggle.focus();}});
+      form.addEventListener('reset',()=>setTimeout(()=>{close();updateCaption();},0));
     }
     form.addEventListener('submit',async(e)=>{
       e.preventDefault();
@@ -918,7 +963,7 @@ const Page = (() => {
         }else{
           data.class_ids=[...form.querySelectorAll('[name="class_ids"]:checked')].map((x)=>Number(x.value));
           data.parent={name:data.parent_name,relationship:data.parent_relationship,phone:data.parent_phone,email:data.parent_email,address:data.parent_address};
-          ['class_ids','parent_name','parent_relationship','parent_phone','parent_email','parent_address'].forEach((k)=>delete data[k]);
+          ['parent_name','parent_relationship','parent_phone','parent_email','parent_address'].forEach((k)=>delete data[k]);
           const r=await Api.post('/students',data);
           U.modal('Student registered successfully',`<div class="success-panel"><p><b>Name:</b> ${U.esc(r.student.name)}</p><p><b>Student ID / Username:</b> ${U.esc(r.student.student_id)}</p><p><b>Password:</b> <span class="credential-value">${U.esc(r.credentials.temporary_password)}</span></p><p class="muted">This Student ID is the login username.</p></div>`);
         }
@@ -1753,9 +1798,9 @@ const Page = (() => {
   }
 
   async function feePayment() {
-    let allStudents = await Api.get('/students', { status: 'active' });
+    let allStudents = await Api.get('/students', { status: 'active', limit:500 });
     const studentSelect = q('[data-student]');
-    const search = q('[data-student-search]');
+    const picker = StudentPicker.attach(studentSelect,{placeholder:'Search by name, ID or phone'});
     const filter = q('[data-fee-filter]');
     const monthInput = q('[name="month"]');
     const amountInput = q('[name="amount"]');
@@ -1782,25 +1827,23 @@ const Page = (() => {
     };
     feeSummary();
     const renderStudents = () => {
-      const term = String(search?.value || '').trim().toLowerCase();
       const mode = filter?.value || 'all';
       const students = allStudents.filter((s) => {
-        const text = [s.student_id, s.name, s.phone, s.parent?.name, s.parent?.phone].filter(Boolean).join(' ').toLowerCase();
-        const matchesSearch = !term || text.includes(term);
         const status = s.fee_status || s.current_month_status;
         const matchesFilter = mode === 'all' || (mode === 'due' && (status === 'DUE' || status === 'PARTIAL')) || (mode === 'paid' && s.current_month_status === 'PAID');
-        return matchesSearch && matchesFilter;
+        return matchesFilter;
       });
       const previous = studentSelect?.value;
-      fill(studentSelect, students.map((st) => `<option value="${st.id}">${U.esc(st.student_id)} · ${U.esc(st.name)} · ${U.esc(st.fee_status || st.current_month_status || 'N/A')}</option>`).join('') || '<option value="">No students found</option>');
-      if (students.some((st) => String(st.id) === String(previous))) studentSelect.value = previous;
-      else if (students.length) studentSelect.value = String(students[0].id);
+      picker.setOptions(students.map(st=>({value:st.id,label:`${st.name} (${st.student_id}) · ${st.fee_status || st.current_month_status || 'N/A'}`,search:[st.phone,st.parent?.name,st.parent?.phone].filter(Boolean).join(' ')})),previous);
       return load();
     };
 
+    let feeRequest=0;
     const load = async () => {
+      const version=++feeRequest;
+      currentFeeData=null;
       if (!studentSelect?.value) { currentFeeData=null; fill(q('[data-history]'), '<div class="empty">No student selected.</div>'); if(monthInput) monthInput.value=''; if(amountInput) amountInput.value=''; if(discountInput) discountInput.value='0'; return; }
-      const d = await Api.get(`/fees/student/${studentSelect.value}`); currentFeeData=d;
+      const d = await Api.get(`/fees/student/${studentSelect.value}`); if(version!==feeRequest)return; currentFeeData=d;
       fill(q('[data-history]'), `<div class="fee-timeline">${(d.history || []).map((h) => `<div class="fee-timeline-item ${String(h.status||'').toLowerCase()}"><div class="fee-timeline-marker">${h.status === 'PAID' ? '✓' : h.status === 'PARTIAL' ? '◐' : '!'}</div><div class="fee-timeline-main"><div class="fee-timeline-head"><b>${U.esc(h.month_label)}</b><span class="badge ${h.status === 'PAID' ? 'paid' : h.status === 'PARTIAL' ? 'partial' : h.status === 'DUE' ? 'due' : 'inactive'}">${U.esc(h.status)}</span></div><div class="fee-timeline-amounts"><span>Original <b>${U.money(h.original_due ?? h.amount)}</b></span><span>Paid <b>${U.money(h.paid_amount)}</b></span><span>Discount <b>${U.money(h.discount_amount||0)}</b></span><span>Remaining <b>${U.money(h.due_amount)}</b></span></div>${h.payment_date?`<small>Last payment: ${U.esc(U.datetime(h.payment_date))}${h.receipt_number?` · Receipt ${U.esc(h.receipt_number)}`:''}</small>`:''}<button type="button" class="btn secondary small fee-detail-btn" data-fee-detail="${U.esc(h.month)}">View fee calculation</button></div></div>`).join('') || '<div class="empty-card"><b>No fee history</b><span>No fee records are available for this student.</span></div>'}</div>`);
       if(monthInput){monthInput.value=d.oldest_due_month || U.today().slice(0,7);monthInput.readOnly=true;monthInput.title=d.oldest_due_month?'Oldest due month is selected automatically':'No unpaid month is due; current month is selected.';}
       if(amountInput) { amountInput.value=d.oldest_due_amount>0?d.oldest_due_amount:''; amountInput.min='0'; amountInput.max=d.oldest_due_amount>0?String(d.oldest_due_amount):'0'; amountInput.title=`Payment + discount cannot exceed ₹${Number(d.oldest_due_amount||0).toFixed(2)}.`; } if(discountInput){discountInput.value='0';discountInput.max=d.oldest_due_amount>0?String(d.oldest_due_amount):'0';}
@@ -1827,13 +1870,12 @@ const Page = (() => {
       </div>`);
     });
     studentSelect?.addEventListener('change', load);
-    search?.addEventListener('input', U.debounce(renderStudents, 200));
     filter?.addEventListener('change', renderStudents);
      discountInput?.addEventListener('input',()=>{ const due=Number(currentFeeData?.oldest_due_amount||0), discount=Number(discountInput.value||0); if(amountInput){amountInput.max=String(Math.max(0,due-discount)); if(Number(amountInput.value)>due-discount) amountInput.value=Math.max(0,due-discount).toFixed(2);} });
     q('form[data-fee-payment]')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
-        if(!studentSelect.value) throw Error('Select a student first');
+        if(!studentSelect.value || !currentFeeData) throw Error('Select a student and wait for the fee details to load');
         const body = formObj(e.currentTarget);
         body.student_id = Number(studentSelect.value);
         body.month = currentFeeData?.oldest_due_month || U.today().slice(0,7);
@@ -1845,17 +1887,17 @@ const Page = (() => {
         const r = await Api.post('/fees/payment', body);
         U.toast('Fee payment recorded');
         await showReceipt(r.receipt,false);
-        allStudents = await Api.get('/students', { status: 'active' });
+        allStudents = await Api.get('/students', { status: 'active',limit:500 });
         await Promise.all([renderStudents(), feeSummary()]);
       } catch (x) { U.toast(x.message, 'error'); }
       finally { const btn=e.currentTarget.querySelector('button[type="submit"]') || e.currentTarget.querySelector('button'); if(btn)btn.disabled=false; }
     });
 
+    await renderStudents();
     if (requestedStudent) {
       const match = allStudents.find(s => String(s.student_id).toLowerCase() === String(requestedStudent).toLowerCase() || String(s.id) === String(requestedStudent));
-      if (match && search) search.value = match.name;
+      if (match) {picker.setValue(match.id);await load();}
     }
-    renderStudents();
   }
 
   function receiptMarkup(r) {
@@ -2008,7 +2050,13 @@ const Page = (() => {
 
   async function receipts() {
     const search = q('[data-search]');
-    const load = async () => { const rows = await Api.get('/receipts', { q: search?.value || '' }); fill(q('[data-body]'), rows.map((r) => `<tr><td>${U.esc(r.receipt_number)}</td><td>${U.esc(r.student_name)}</td><td>${U.esc(r.month)}</td><td data-amount>${U.money(r.amount)}</td><td data-amount>${Number(r.discount||0)>0?U.money(r.discount):"—"}</td><td>${U.esc(r.method)}</td><td>${U.datetime(r.generated_at)}</td><td><button class="btn secondary small" data-view-receipt="${r.id}">Print / View</button></td></tr>`).join('') || tableEmpty(7)); };
+    const studentSelect=q('[data-receipt-student]');
+    const picker=StudentPicker.attach(studentSelect);
+    let request=0;
+    const load = async () => { const version=++request;const rows = await Api.get('/receipts', { q: search?.value || '',student_id:studentSelect.value });if(version!==request)return; fill(q('[data-body]'), rows.map((r) => `<tr><td>${U.esc(r.receipt_number)}</td><td>${U.esc(r.student_name)}</td><td>${U.esc(r.month)}</td><td data-amount>${U.money(r.amount)}</td><td data-amount>${Number(r.discount||0)>0?U.money(r.discount):"—"}</td><td>${U.esc(r.method)}</td><td>${U.datetime(r.generated_at)}</td><td><button class="btn secondary small" data-view-receipt="${r.id}">Print / View</button></td></tr>`).join('') || tableEmpty(7)); };
+    studentSelect.addEventListener('change',load);
+    q('[data-clear-receipt-student]').addEventListener('click',()=>picker.setValue('',true));
+    Api.get('/students',{select:'1',limit:500}).then(students=>picker.setOptions(students.map(s=>({value:s.student_id,label:`${s.name} (${s.student_id})`})))).catch(error=>U.toast(error.message,'error'));
     search?.addEventListener('input', U.debounce(load));
     q('[data-body]')?.addEventListener('click',async e=>{const id=e.target.dataset.viewReceipt;if(!id)return;try{const r=await Api.get(`/receipts/${id}`);await showReceipt(r,false)}catch(x){U.toast(x.message||'Could not load receipt','error')}});
     await load();
@@ -2428,6 +2476,7 @@ const Page = (() => {
     const studentWrap=form?.querySelector('[data-attachment-student]');
     const classWrap=form?.querySelector('[data-attachment-class]');
     const studentSelect=form?.querySelector('[data-attachment-student-select]');
+    const studentPicker=studentSelect ? StudentPicker.attach(studentSelect) : null;
     const classSelect=form?.querySelector('[data-attachment-class-select]');
     const load=async()=>{
       const rows=await Api.get('/attachments');
@@ -2440,8 +2489,8 @@ const Page = (() => {
     const loadRecipients=async()=>{
       if(!isAdmin)return;
       try{
-        const [students,classes]=await Promise.all([Api.get('/students',{status:'active'}),Api.get('/classes',{status:'active'})]);
-        fill(studentSelect,'<option value="">Select student</option>'+students.map(s=>`<option value="${s.id}">${U.esc(s.name)} · ${U.esc(s.student_id)}</option>`).join(''));
+        const [students,classes]=await Promise.all([Api.get('/students',{select:'1',status:'active',limit:500}),Api.get('/classes',{status:'active'})]);
+        studentPicker.setOptions(students.map(s=>({value:s.id,label:`${s.name} (${s.student_id})`})));
         fill(classSelect,'<option value="">Select class</option>'+classes.map(c=>`<option value="${c.id}">${U.esc(c.class_name)} · ${U.esc(c.batch)} · ${U.esc(c.subject)}${c.course_type==='free'?' · FREE':' · PAID'}</option>`).join(''));
       }catch(e){U.toast(e.message||'Could not load recipients','error');}
     };
@@ -2449,7 +2498,7 @@ const Page = (() => {
       const type=target?.value||'all';
       if(studentWrap)studentWrap.style.display=type==='student'?'block':'none';
       if(classWrap)classWrap.style.display=type==='class'?'block':'none';
-      if(studentSelect)studentSelect.required=type==='student';
+      if(studentPicker){studentPicker.setRequired(type==='student');if(type!=='student') studentPicker.setValue('');}
       if(classSelect)classSelect.required=type==='class';
     };
     target?.addEventListener('change',syncTarget);

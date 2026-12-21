@@ -1,0 +1,9 @@
+[data-register] [data-class-list]{display:block;position:relative;min-width:0}
+.registration-course-toggle{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;margin:0;text-align:left;cursor:pointer}
+.registration-course-toggle [aria-hidden=true]{color:var(--muted);transition:transform .2s ease}
+.registration-course-toggle[aria-expanded=true] [aria-hidden=true]{transform:rotate(180deg)}
+.registration-course-options{position:absolute;inset:calc(100% + 5px) 0 auto;z-index:45;max-height:280px;overflow:auto;scrollbar-width:none;padding:6px;border:1px solid var(--border);border-radius:10px;background:var(--surface);box-shadow:var(--shadow);transform-origin:top center}
+.registration-course-options[hidden]{display:none!important}
+.registration-course-options label{display:flex;align-items:center;gap:9px;padding:10px 12px;cursor:pointer;border-radius:7px;overflow-wrap:anywhere}
+.registration-course-options label:is(:hover,:focus-within){background:var(--muted-surface)}
+.registration-course-options input{flex:none;margin:0}

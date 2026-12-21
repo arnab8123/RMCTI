@@ -178,7 +178,9 @@ class OfficialDocument(db.Model):
     __tablename__ = "official_documents"
 
     registration_number = db.Column(VARCHAR(80, charset="ascii", collation="ascii_bin"), primary_key=True)
-    document_type = db.Column(db.Enum("result", "registration_certificate", "admit_card"), primary_key=True)
+    document_type = db.Column(db.Enum("result", "registration_certificate", "admit_card", "certificate"), primary_key=True)
+    course_id = db.Column(db.BigInteger, primary_key=True, default=0)
+    course_name = db.Column(db.String(255), nullable=True)
     mime_type = db.Column(db.String(50), nullable=False)
     payload = db.Column(MEDIUMBLOB, nullable=True)
     storage_key = db.Column(db.String(1000), nullable=True)

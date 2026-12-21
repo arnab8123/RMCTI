@@ -11,7 +11,34 @@
   </style>
 <link rel="stylesheet" href="../css/interactions.css?v=ux-20261217-3"><script defer src="../js/interactions.js?v=ux-20261217-3"></script></head>
 <body data-role="admin">
-  <div class="app"><aside class="side"><div class="brand"><img class="brandlogo" src="../asset/rmcti-logo-128.webp" alt="RMCTI logo"><span>RMCTI</span></div><nav class="nav"><a href="dashboard">⌂ Dashboard</a><a href="attachments">📎 Attach File</a><a href="official-documents">▤ Upload Official Document</a><a href="all-files">🗂 All Files</a><a href="students">♧ Students</a><a href="teachers">♙ Teachers</a><a href="system-health">♥ System Health</a><button type="button" data-theme>◐ Theme</button><button type="button" data-logout>↪ Logout</button></nav></aside>
+  <div class="app">
+    <aside class="side">
+      <div class="brand"><img class="brandlogo" src="../asset/rmcti-logo-128.webp" alt="RMCTI logo" decoding="async"><span>RMCTI</span></div>
+      <nav class="nav">
+        <a href="ai-assistant">✦ AI Assistant</a>
+        <a href="dashboard">⌂ Dashboard</a>
+        <a href="teachers">♙ Teachers</a>
+        <a href="register-teacher">＋ Register Teacher</a>
+        <a href="teacher-classes">▦ Allot Classes</a>
+        <a href="all-classes">▣ All Classes</a>
+        <a href="students">♧ Students</a>
+        <a href="register-student">＋ Register Student</a>
+        <a href="fee-structure">₹ Fee Structure</a>
+        <a href="fee-payment">₹ Collect Fee</a>
+        <a href="receipts">▤ Receipts</a>
+        <a href="attachments">📎 Attach File</a>
+        <a href="official-documents">▤ Upload Official Document</a>
+        <a href="all-files" aria-current="page">🗂 All Files</a>
+        <a href="audit-logs">◷ Audit History</a>
+        <a href="reports">▤ Reports</a>
+        <a href="analytics">◈ Analytics</a>
+        <a href="complaints">⚠ Complaints</a>
+        <a href="enquiries">✉ Enquire</a>
+        <a href="system-health">♥ System Health</a>
+        <button type="button" data-theme>◐ Theme</button>
+        <button type="button" data-logout>↪ Logout</button>
+      </nav>
+    </aside>
   <main class="main"><header class="top"><div><button type="button" class="btn secondary menu" data-menu aria-label="Open navigation" aria-expanded="false">☰</button> <b>All Files</b></div><span class="muted" data-user></span></header>
   <section class="content"><div class="fm-head"><div><h1>All Files</h1><p class="muted" style="margin:0">Browse uploaded RMCTI files in a compact file-manager layout.</p></div><div class="fm-tools"><button class="btn secondary" id="refresh">↻ Refresh</button></div></div>
   <div class="fm-summary"><div class="fm-stat"><b id="total-count">—</b><span>Loaded files</span></div><div class="fm-stat"><b id="r2-count">—</b><span>Loaded from R2</span></div><div class="fm-stat"><b id="total-size">—</b><span>Loaded file size</span></div></div>

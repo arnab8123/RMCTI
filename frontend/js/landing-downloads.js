@@ -59,13 +59,13 @@
         title.textContent = `Download ${option.textContent.trim()}`;
         form.reset();
         setFeedback();
-        setField('registration_number', !studentDocument);
-        setField('student_id', studentDocument);
+        setField('student_id', true);
+        setField('course_id', false);
         setField('password', studentDocument);
         setField('month', receipt);
         dialog.showModal();
         window.RMCTIMotion?.openFrom(dialog, officialButton);
-        form.elements[studentDocument ? 'student_id' : 'registration_number'].focus();
+        form.elements.student_id.focus();
     }
 
     document.querySelectorAll('[data-official-menu]').forEach(menu => {
@@ -128,6 +128,13 @@
     });
 
     form.addEventListener('input', () => setFeedback());
+    form.elements.student_id.addEventListener('input', () => {
+        form.elements.course_id.replaceChildren(new Option('Select a course', ''));
+        setField('course_id', false);
+    });
+    form.elements.course_id.addEventListener('change', () => {
+        if (form.elements.course_id.value) form.requestSubmit();
+    });
     form.addEventListener('submit', async event => {
         event.preventDefault();
         if (activeRequest || !documentType) return;
@@ -140,7 +147,8 @@
             payload.password = form.elements.password.value;
             if (documentType === 'receipt') payload.month = form.elements.month.value;
         } else {
-            payload.registration_number = form.elements.registration_number.value.trim();
+            payload.student_id = form.elements.student_id.value.trim();
+            if (form.elements.course_id.value) payload.course_id = Number(form.elements.course_id.value);
         }
 
         const controller = new AbortController();
@@ -162,7 +170,11 @@
             if (!response.ok || /application\/json|text\/html/i.test(contentType)) {
                 const error = await response.json().catch(() => ({}));
                 if (activeRequest !== controller) return;
-                if (documentType === 'receipt' && error.code === 'FEE_DUE') {
+                if (response.ok && !studentDocument && Array.isArray(error.data?.courses)) {
+                    form.elements.course_id.replaceChildren(new Option('Select a course', ''), ...error.data.courses.map(course => new Option(course.name, course.id)));
+                    setField('course_id', true);
+                    setFeedback('success', 'Choose the course whose document you want to download.');
+                } else if (documentType === 'receipt' && error.code === 'FEE_DUE') {
                     setFeedback('due', error.message || 'The fee is due for this month.');
                 } else {
                     setFeedback('error', error.message || 'Could not download the document. Please try again.');

@@ -2,7 +2,12 @@
   const form = document.getElementById('official-document-form');
   const status = document.getElementById('official-document-status');
   const submit = form.querySelector('button[type="submit"]');
-  const registration = form.elements.registration_number;
+  const student = form.elements.student_id;
+  const course = form.elements.course_id;
+  const picker = StudentPicker.attach(student);
+  const studentSearch = picker.input;
+  studentSearch.disabled = true;
+  let students = [];
   const fileInput = form.elements.file;
   const list = document.getElementById('official-document-list');
   const listStatus = document.getElementById('official-document-list-status');
@@ -10,7 +15,7 @@
   const deleteSelected = document.getElementById('official-document-delete-selected');
   const maxFileSize = 10 * 1024 * 1024;
   const batchSize = 100;
-  const labels = {result: 'Result', registration_certificate: 'Registration Certificate', admit_card: 'Admit Card'};
+  const labels = {result: 'Result', registration_certificate: 'Registration Certificate', admit_card: 'Admit Card', certificate: 'Certificate'};
   const selection = new Set();
   let documents = [];
   let busy = false;
@@ -25,18 +30,19 @@
 
   function renderDocuments() {
     if (!documents.length) {
-      list.innerHTML = '<tr><td colspan="6" class="empty">No official documents uploaded.</td></tr>';
+      list.innerHTML = '<tr><td colspan="7" class="empty">No official documents uploaded.</td></tr>';
       updateControls();
       return;
     }
     list.innerHTML = documents.map((document, index) => {
       const type = labels[document.document_type];
-      const name = `${type} for ${document.registration_number}`;
+      const name = `${type} for ${document.student_id} (${document.course_name})`;
       return `<tr>
         <td><input type="checkbox" data-select-document="${index}" aria-label="${U.esc(`Select ${name}`)}" ${selection.has(document) ? 'checked' : ''}></td>
-        <td>${U.esc(document.registration_number)}</td>
+        <td>${U.esc(document.student_id)}</td>
+        <td>${U.esc(document.course_name)}</td>
         <td>${U.esc(type)}</td>
-        <td>${U.esc(document.filename)}</td>
+        <td>${U.esc(document.filename)}${document.storage !== 'R2' ? '<br><small>Migration required</small>' : ''}</td>
         <td>${U.esc(document.uploaded_at ? U.datetime(document.uploaded_at) : '—')}</td>
         <td><button class="btn danger small" type="button" data-delete-document="${index}" data-hold-confirm aria-label="${U.esc(`Delete ${name}`)}">Delete</button></td>
       </tr>`;
@@ -48,7 +54,7 @@
     const refreshed = await Api.get('/admin/official-documents');
     if (busy) {
       // A batch can partially succeed. Keep skipped or replaced documents visible.
-      const key = doc => JSON.stringify([doc.document_type, doc.registration_number]);
+      const key = doc => JSON.stringify([doc.document_type, doc.student_id, doc.course_id]);
       const remaining = new Set(refreshed.map(key));
       await window.RMCTIMotion.collapse(documents.flatMap((doc, i) =>
         remaining.has(key(doc)) ? [] : [list.rows[i]]));
@@ -86,7 +92,7 @@
       await window.RMCTIMotion.withButtonProgress(button, async report => {
         for (let offset = 0; offset < targets.length; offset += batchSize) {
           const batch = targets.slice(offset, offset + batchSize);
-          const entries = batch.map(({document_type, registration_number, revision}) => ({document_type, registration_number, revision}));
+          const entries = batch.map(({document_type, student_id, course_id, revision}) => ({document_type, student_id, course_id, revision}));
           const result = await Api.post('/admin/official-documents/delete', {documents: entries});
           removed += result.deleted;
           skipped += result.skipped;
@@ -128,10 +134,9 @@
     event.preventDefault();
     if (submit.disabled) return;
 
-    const registrationNumber = registration.value.trim();
-    if (!registrationNumber) {
-      status.textContent = 'Enter a registration number.';
-      registration.focus();
+    if (!student.value || !course.value) {
+      status.textContent = 'Select a student and course.';
+      studentSearch.focus();
       return;
     }
     const file = fileInput.files[0];
@@ -146,12 +151,15 @@
     try {
       await Api.uploadFields('/admin/official-documents', {
         document_type: form.elements.document_type.value,
-        registration_number: registrationNumber,
+        student_id: student.value,
+        course_id: course.value,
         file
       }, submit);
       status.textContent = 'Official document uploaded.';
       U.toast(status.textContent);
       form.reset();
+      picker.setValue('');
+      updateCourses();
       loadDocuments().catch(error => { listStatus.textContent = error.message; });
     } catch (error) {
       status.textContent = error.message || 'Could not upload the document. Please try again.';
@@ -160,9 +168,22 @@
     }
   });
 
+  function updateCourses() {
+    const choices = students.find(item => item.id === student.value)?.courses || [];
+    course.replaceChildren(new Option(choices.length ? 'Select a course' : 'No enrolled or completed courses', ''), ...choices.map(item => new Option(item.name, item.id)));
+    course.dispatchEvent(new Event('change', {bubbles: true}));
+  }
+
+  student.addEventListener('change', updateCourses);
   document.addEventListener('DOMContentLoaded', () => {
+    Api.get('/admin/official-documents/students').then(items => {
+      students = items;
+      picker.setOptions(items.map(item => ({value:item.id, label:`${item.name} (${item.id})`})));
+      studentSearch.disabled = false;
+      student.dispatchEvent(new Event('change', {bubbles: true}));
+    }).catch(error => { status.textContent = error.message; });
     loadDocuments().catch(error => {
-      list.innerHTML = '<tr><td colspan="6" class="empty">Could not load official documents.</td></tr>';
+      list.innerHTML = '<tr><td colspan="7" class="empty">Could not load official documents.</td></tr>';
       listStatus.textContent = error.message;
     });
   }, {once: true});

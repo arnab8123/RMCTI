@@ -1,0 +1,18 @@
+.student-picker{position:relative;min-width:0;width:100%}
+.student-picker-control{position:relative;display:flex;align-items:center;border:1px solid var(--border);border-radius:10px;background:var(--surface);overflow:hidden}
+.student-picker-control input{flex:1;min-width:0;width:100%;border:0;background:transparent;color:var(--text);padding:10px 34px 10px 12px;outline:none;font:inherit}
+.student-picker-control:focus-within{outline:2px solid var(--primary);outline-offset:1px}
+.student-picker-control::after{content:"";position:absolute;right:15px;top:50%;width:7px;height:7px;border-right:1.5px solid var(--muted);border-bottom:1.5px solid var(--muted);transform:translateY(-70%) rotate(45deg);pointer-events:none;transition:transform .2s ease}
+.student-picker-control:has([aria-expanded=true])::after{transform:translateY(-30%) rotate(225deg)}
+.student-picker-options{position:absolute;inset:calc(100% + 5px) 0 auto;z-index:40;max-height:250px;overflow:auto;scrollbar-width:none;padding:5px;border:1px solid var(--border);border-radius:10px;background:var(--surface);box-shadow:var(--shadow);transform-origin:top center}
+.student-picker-options[hidden],.student-picker select[hidden]{display:none!important}
+.student-picker-options button{display:block;width:100%;margin:0;padding:10px 12px;text-align:left;border:0;border-radius:6px;background:transparent;color:var(--text);overflow-wrap:anywhere}
+.student-picker-options button:is(:hover,:focus-visible,[aria-selected=true]){background:var(--muted-surface)}
+
+/* The Add Student picker is an overlay, rather than content that scrolls the modal. */
+.modal:has([data-add-course-student] .student-picker-options:not([hidden])),
+.modalbody:has([data-add-course-student] .student-picker-options:not([hidden])){
+    overflow:visible;
+}
+[data-add-course-student] .student-picker-options{z-index:60}
+[data-add-course-student] .student-picker-options.opens-up{inset:auto 0 calc(100% + 5px)}

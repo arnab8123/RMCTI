@@ -1051,10 +1051,10 @@
     .hero-type-letter { translate: none; transition: none; }
   }
 </style>
-<link rel="stylesheet" href="css/landing-downloads.css?v=8">
+<link rel="stylesheet" href="css/landing-downloads.css?v=course-docs-1">
 <link rel="stylesheet" href="css/landing-loader.css?v=5">
 <link rel="stylesheet" href="css/landing-tailwind.css?v=1">
-<script defer src="js/landing-downloads.js?v=interactions-1"></script>
+<script defer src="js/landing-downloads.js?v=course-docs-1"></script>
 
 <link rel="stylesheet" href="css/interactions.css?v=ux-20261217-3"><script defer src="js/interactions.js?v=ux-20261217-3"></script>
 <script defer src="js/hero-type.js?v=1"></script>
@@ -1102,6 +1102,7 @@
                             <li><button type="button" data-document-type="result">Result</button></li>
                             <li><button type="button" data-document-type="registration_certificate">Registration Certificate</button></li>
                             <li><button type="button" data-document-type="admit_card">Admit Card</button></li>
+                            <li><button type="button" data-document-type="certificate">Certificate</button></li>
                             <li><button type="button" data-document-type="id_card">ID Card</button></li>
                             <li><button type="button" data-document-type="receipt">Receipt</button></li>
                         </ul>
@@ -1145,6 +1146,7 @@
                         <li><button type="button" data-document-type="result">Result</button></li>
                         <li><button type="button" data-document-type="registration_certificate">Registration Certificate</button></li>
                         <li><button type="button" data-document-type="admit_card">Admit Card</button></li>
+                        <li><button type="button" data-document-type="certificate">Certificate</button></li>
                         <li><button type="button" data-document-type="id_card">ID Card</button></li>
                         <li><button type="button" data-document-type="receipt">Receipt</button></li>
                     </ul>
@@ -1308,10 +1310,6 @@
         <form id="landingDownloadForm" method="dialog">
             <fieldset>
                 <div class="landing-download-field">
-                    <label for="downloadRegistrationNumber">Registration number</label>
-                    <input type="text" id="downloadRegistrationNumber" name="registration_number" maxlength="80" autocomplete="off" autocapitalize="off" spellcheck="false" required>
-                </div>
-                <div class="landing-download-field">
                     <label for="downloadStudentId">Student ID</label>
                     <input type="text" id="downloadStudentId" name="student_id" autocomplete="username" autocapitalize="off" spellcheck="false" required>
                 </div>
@@ -1324,6 +1322,10 @@
                     <input type="month" id="downloadReceiptMonth" name="month" placeholder="YYYY-MM" pattern="[0-9]{4}-[0-9]{2}" required>
                 </div>
                 <button type="submit" class="landing-download-submit" id="landingDownloadSubmit">Download</button>
+                <div class="landing-download-field" hidden>
+                    <label for="downloadCourse">Choose a course to download</label>
+                    <select id="downloadCourse" name="course_id" disabled><option value="">Select a course</option></select>
+                </div>
             </fieldset>
             <div class="landing-download-feedback" id="landingDownloadFeedback" role="status" aria-atomic="true">
                 <strong id="landingDownloadDue" hidden>DUE</strong>
